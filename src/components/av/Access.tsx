@@ -744,11 +744,14 @@ function DocumentoField({
   onChange: (value: string) => void;
   rif?: boolean;
 }) {
-  const letra = letras.includes(valor.charAt(0)) ? valor.charAt(0) : letras[0];
+  const letra = letras.includes(valor.charAt(0)) ? valor.charAt(0) : (letras[0] ?? "");
   const digitos = valor
     .slice(1)
     .replace(/\D/g, "")
     .slice(0, rif ? 9 : 8);
+  // El valor guardado siempre lleva el guion del RIF (J-12345678-9).
+  const formato = (letraElegida: string, numeros: string) =>
+    `${letraElegida}-${rif && numeros.length > 8 ? `${numeros.slice(0, 8)}-${numeros.slice(8)}` : numeros}`;
   const cuerpo = rif && digitos.length > 8 ? `${digitos.slice(0, 8)}-${digitos.slice(8)}` : digitos;
   return (
     <label className="block min-w-0 text-sm">
@@ -757,7 +760,7 @@ function DocumentoField({
         <select
           aria-label={`Letra del ${label.toLowerCase()}`}
           value={letra}
-          onChange={(e) => onChange(`${e.target.value}-${cuerpo}`)}
+          onChange={(e) => onChange(formato(e.target.value, digitos))}
           className="w-20 rounded-lg border border-input bg-card px-2 py-3 outline-none focus:ring-2 focus:ring-ring"
         >
           {letras.map((item) => (
@@ -769,7 +772,7 @@ function DocumentoField({
           value={cuerpo}
           placeholder={rif ? "12345678-9" : "12345678"}
           onChange={(e) =>
-            onChange(`${letra}-${e.target.value.replace(/\D/g, "").slice(0, rif ? 9 : 8)}`)
+            onChange(formato(letra, e.target.value.replace(/\D/g, "").slice(0, rif ? 9 : 8)))
           }
           className="min-w-0 flex-1 rounded-lg border border-input bg-card px-3 py-3 outline-none focus:ring-2 focus:ring-ring"
         />
