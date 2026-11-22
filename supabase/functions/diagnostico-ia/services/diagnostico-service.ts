@@ -3,11 +3,7 @@
  * base de datos y reglas de persistencia.
  */
 
-import {
-  combinarDiagnostico,
-  construirPrompt,
-  generarDiagnosticoConGemini,
-} from "../ai/index.ts";
+import { combinarDiagnostico, construirPrompt, generarDiagnosticoConGemini } from "../ai/index.ts";
 import type { AppConfig } from "../config.ts";
 import {
   calcularEconomia,
@@ -24,11 +20,7 @@ import {
   PersistenciaMatchingError,
 } from "../data/index.ts";
 import { HttpError } from "../shared/index.ts";
-import type {
-  DiagnosticoPersistido,
-  OrigenDiagnostico,
-  ResultadoProceso,
-} from "../types.ts";
+import type { DiagnosticoPersistido, OrigenDiagnostico, ResultadoProceso } from "../types.ts";
 
 export interface DependenciasDiagnostico {
   client: ClienteSupabase;
@@ -39,14 +31,10 @@ function estadoPersistido(
   ordenPersistida: Record<string, unknown> | null,
   fallback: string,
 ): string {
-  return typeof ordenPersistida?.estado === "string"
-    ? ordenPersistida.estado
-    : fallback;
+  return typeof ordenPersistida?.estado === "string" ? ordenPersistida.estado : fallback;
 }
 
-function mapearErrorPersistencia(
-  error: unknown,
-): never {
+function mapearErrorPersistencia(error: unknown): never {
   if (
     error instanceof PersistenciaMatchingError &&
     (error.code === "P0001" || error.code === "23514")
@@ -54,10 +42,7 @@ function mapearErrorPersistencia(
     throw new HttpError(409, error.message);
   }
 
-  if (
-    error instanceof PersistenciaMatchingError &&
-    error.code === "P0002"
-  ) {
+  if (error instanceof PersistenciaMatchingError && error.code === "P0002") {
     throw new HttpError(404, error.message);
   }
 
@@ -73,10 +58,7 @@ export async function procesarDiagnostico(
   const orden = await cargarOrden(client, body);
 
   if (!orden) {
-    throw new HttpError(
-      400,
-      "Envia orden_id, codigo_orden o descripcion_falla.",
-    );
+    throw new HttpError(400, "Envia orden_id, codigo_orden o descripcion_falla.");
   }
 
   if (orden.id && orden.estado !== "abierta") {
@@ -87,31 +69,19 @@ export async function procesarDiagnostico(
   }
 
   const candidatos = await cargarCandidatos(client);
-  const textoOrden =
-    `${orden.descripcion_falla} ${orden.ubicacion_planta} ${orden.planta_nombre}`;
+  const textoOrden = `${orden.descripcion_falla} ${orden.ubicacion_planta} ${orden.planta_nombre}`;
   const contexto = construirContextoMatching(candidatos, textoOrden);
 
-  const prompt = construirPrompt(
-    orden,
-    candidatos,
-    contexto.sugerencia,
-  );
+  const prompt = construirPrompt(orden, candidatos, contexto.sugerencia);
   const resultadoIA = await generarDiagnosticoConGemini(prompt, config);
   const preferencias = preferenciasDesdeIA(resultadoIA?.datos ?? null);
   const matching = resolverMatching(contexto, preferencias);
 
   if (!matching) {
-    throw new HttpError(
-      409,
-      "No hay talleres disponibles para asignar esta orden.",
-    );
+    throw new HttpError(409, "No hay talleres disponibles para asignar esta orden.");
   }
 
-  const diagnostico = combinarDiagnostico(
-    orden,
-    resultadoIA?.datos ?? null,
-    matching,
-  );
+  const diagnostico = combinarDiagnostico(orden, resultadoIA?.datos ?? null, matching);
   const matchingRespuesta = matchingARespuesta(matching);
   const economia = calcularEconomia(orden, matching.taller, matching.flete);
   const origen: OrigenDiagnostico = resultadoIA ? "gemini" : "heuristica";

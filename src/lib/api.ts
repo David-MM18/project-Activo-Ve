@@ -1,3 +1,20 @@
+/**
+ * Acceso a datos de la plataforma. Es la única capa que habla con Supabase desde la interfaz.
+ *
+ * Secciones (en orden de aparición):
+ *  - Tipos de filas (TallerRow, FleteRow, OrdenOperativa, ShipmentRow, CobroRow...).
+ *  - Lecturas: fetchTalleres, fetchFletes, fetchOrdenesOperativas, fetchEnvios, fetchCobros...
+ *  - Búsqueda con criterios de IA: buscarProveedoresIA -> Edge Function buscar-proveedores.
+ *  - Cuentas: registrarCuenta / iniciarSesionCuenta -> RPC registrar_perfil / iniciar_sesion.
+ *  - Transporte: publicarRutaTransportista -> RPC publicar_ruta_transportista (la capacidad
+ *    del vehículo la toma el servidor del perfil; nunca viaja desde la pantalla).
+ *  - Solicitudes, chat y envíos: crearSolicitudPresupuesto, responderPresupuesto,
+ *    aceptarPresupuestoYCrearEnvio (dispara el cobro en la base), enviarMensajeChat.
+ *  - Cobros: fetchCobros, pagarCobro, fetchConfiguracionCobros (IVA y comisiones).
+ *
+ * Cada función devuelve datos vacíos si no hay conexión o lanza Error con un mensaje
+ * para mostrar al usuario. Las tablas con datos sensibles (perfiles) no se leen desde aquí.
+ */
 import { anonKey, functionUrl, getSupabase } from "./supabase";
 import type { Provider } from "./data";
 
@@ -22,6 +39,7 @@ export interface TallerRow {
   telegram_chat_id: string | null;
 }
 
+/** Sede de planta (comprador) tal como la devuelve la base. */
 export interface PlantaRow {
   id: string;
   nombre: string;
@@ -32,10 +50,12 @@ export interface PlantaRow {
   telegram_chat_id: string | null;
 }
 
+/** Producto del inventario de un taller. */
 export interface InventarioTallerRow {
   id: string;
   taller_id: string;
   producto: string;
+  categoria: string;
   descripcion: string;
   cantidad: number;
   unidad: string;
@@ -43,8 +63,10 @@ export interface InventarioTallerRow {
   disponible: boolean;
 }
 
+/** Ruta de retorno publicada por un transportista. */
 export interface FleteRow {
   id: string;
+  perfil_id?: string | null;
   codigo_unidad: string;
   empresa_transporte: string;
   tipo_unidad: string;
@@ -69,6 +91,7 @@ export interface FleteRow {
   carga_disponible_kg?: number | null;
 }
 
+/** Orden de compra o de reparación, en la vista de planta. */
 export interface OrdenRow {
   id: string;
   codigo_orden: string;
@@ -117,6 +140,7 @@ export interface OrdenOperativa {
   impacto_neto_usd: number | null;
 }
 
+/** Solicitud de presupuesto entre una planta y un taller, con su oferta. */
 export interface SolicitudCotizacion {
   id: string;
   orden_id: string;
@@ -127,6 +151,11 @@ export interface SolicitudCotizacion {
   mensaje_inicial: string;
   precio_ofertado_usd: number | null;
   plazo_ofertado_hrs: number | null;
+  instalacion_ofrecida: boolean;
+  instalacion_solicitada: boolean;
+  contratista_nombre: string | null;
+  contratista_especialidad: string | null;
+  precio_instalacion_usd: number | null;
   canal_preferido: string;
   aviso_estado: string;
   created_at: string;
@@ -134,6 +163,7 @@ export interface SolicitudCotizacion {
   taller?: TallerRow & { id: string };
 }
 
+/** Mensaje del chat de una solicitud. */
 export interface ChatMessage {
   id: string;
   solicitud_id: string;
@@ -143,6 +173,7 @@ export interface ChatMessage {
   created_at: string;
 }
 
+/** Envío en curso o entregado, con su ruta y su estado. */
 export interface ShipmentRow {
   id: string;
   orden_id: string;
@@ -164,6 +195,7 @@ export interface ShipmentRow {
   created_at: string;
 }
 
+/** Datos para crear una solicitud con presupuesto. */
 export interface CrearSolicitudInput {
   plantaId: string;
   tallerId: string;
@@ -178,6 +210,7 @@ export interface CrearSolicitudInput {
   ubicacionPlanta: string;
 }
 
+/** Identificadores creados al pedir un presupuesto. */
 export interface CrearSolicitudResultado {
   ok: boolean;
   orden_id: string;
@@ -188,53 +221,6 @@ export interface CrearSolicitudResultado {
   aviso_estado: string;
 }
 
-export interface DiagnosticoResultado {
-  ok: boolean;
-  codigo_orden: string;
-  origen: string;
-  recomendacion: {
-    diagnostico: {
-      resumen: string;
-      severidad: string;
-      causa_probable: string;
-      justificacion_tecnica: string;
-    };
-    matching: {
-      taller: {
-        nombre: string;
-        zona_industrial: string;
-        tiempo_fabricacion_hrs: number;
-        tarifa_estimada_usd: number;
-      } | null;
-      flete: {
-        codigo_unidad: string;
-        empresa_transporte: string;
-        ruta_corredor: string;
-        tarifa_base_usd: number;
-        tarifa_hora_usd: number;
-        eta_horas: number;
-        eta_retorno_horas: number;
-      } | null;
-      tecnico: { nombre: string; especialidad: string } | null;
-    };
-    economia: {
-      eta_ida_taller_hrs: number;
-      tiempo_fabricacion_hrs: number;
-      eta_retorno_empresa_hrs: number;
-      tiempo_total_ciclo_hrs: number;
-      valor_parada_evitada_usd: number;
-      costo_logistica_usd: number;
-      costo_fabricacion_usd: number;
-      impacto_neto_usd: number;
-      formula: string;
-    };
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Lectura de datos de la plataforma (vacío si no hay conexión)
-// ---------------------------------------------------------------------------
-
 export async function fetchTalleres(): Promise<TallerRow[]> {
   const sb = getSupabase();
   if (!sb) return [];
@@ -243,6 +229,7 @@ export async function fetchTalleres(): Promise<TallerRow[]> {
   return (data ?? []) as TallerRow[];
 }
 
+/** Rutas de retorno disponibles. Con includeReserved también las ya asignadas. */
 export async function fetchFletes(includeReserved = false): Promise<FleteRow[]> {
   const sb = getSupabase();
   if (!sb) return [];
@@ -253,18 +240,7 @@ export async function fetchFletes(includeReserved = false): Promise<FleteRow[]> 
   return (data ?? []) as FleteRow[];
 }
 
-export async function fetchOrdenes(): Promise<OrdenRow[]> {
-  const sb = getSupabase();
-  if (!sb) return [];
-  const { data, error } = await sb
-    .from("ordenes_criticas")
-    .select("*")
-    .order("created_at", { ascending: false })
-    .limit(30);
-  if (error) throw new Error(`ordenes_criticas: ${error.message}`);
-  return (data ?? []) as OrdenRow[];
-}
-
+/** Órdenes con su estado operativo (vista v_ordenes_operativas). */
 export async function fetchOrdenesOperativas(): Promise<OrdenOperativa[]> {
   const sb = getSupabase();
   if (!sb) return [];
@@ -283,7 +259,7 @@ export async function fetchOrdenesOperativas(): Promise<OrdenOperativa[]> {
  */
 export interface PublicarRutaInput {
   perfilId: string;
-  empresa: string;
+  /** No se envía: la empresa sale del registro del transportista en el servidor. */
   tipoUnidad: string;
   origenNombre: string;
   destinoNombre: string;
@@ -295,12 +271,15 @@ export interface PublicarRutaInput {
   etaRetornoHoras: number;
 }
 
-export async function publicarRutaTransportista(input: PublicarRutaInput): Promise<{ flete_id: string }> {
+/** Publica una ruta con horario y tarifa. La capacidad la toma el servidor del perfil. */
+export async function publicarRutaTransportista(
+  input: PublicarRutaInput,
+): Promise<{ flete_id: string }> {
   const sb = getSupabase();
   if (!sb) throw new Error("No hay conexión con la plataforma para publicar la ruta.");
   const { data, error } = await sb.rpc("publicar_ruta_transportista", {
     p_perfil_id: input.perfilId,
-    p_empresa: input.empresa.trim(),
+    p_empresa: "",
     p_tipo_unidad: input.tipoUnidad,
     p_origen_nombre: input.origenNombre.trim(),
     p_destino_nombre: input.destinoNombre.trim(),
@@ -321,7 +300,11 @@ export async function publicarRutaTransportista(input: PublicarRutaInput): Promi
 export async function fetchTallerDeSesion(perfilId: string): Promise<TallerRow | null> {
   const sb = getSupabase();
   if (!sb) return null;
-  const { data, error } = await sb.from("talleres").select("*").eq("perfil_id", perfilId).maybeSingle();
+  const { data, error } = await sb
+    .from("talleres")
+    .select("*")
+    .eq("perfil_id", perfilId)
+    .maybeSingle();
   if (error) throw new Error(`talleres: ${error.message}`);
   return (data as TallerRow | null) ?? null;
 }
@@ -333,10 +316,14 @@ export async function fetchConfiguracionCobros(): Promise<Record<string, number>
   const { data, error } = await sb.from("configuracion_plataforma").select("clave,valor");
   if (error) throw new Error(`configuracion_plataforma: ${error.message}`);
   return Object.fromEntries(
-    ((data ?? []) as { clave: string; valor: number | string }[]).map((row) => [row.clave, Number(row.valor)]),
+    ((data ?? []) as { clave: string; valor: number | string }[]).map((row) => [
+      row.clave,
+      Number(row.valor),
+    ]),
   );
 }
 
+/** Cobro de una solicitud: desglose, IVA, comisiones y estado de pago. */
 export interface CobroRow {
   id: string;
   envio_id: string;
@@ -348,17 +335,34 @@ export interface CobroRow {
   comision_proveedor_usd: number;
   neto_proveedor_usd: number;
   neto_transportista_usd: number;
+  instalacion_usd: number;
+  recargo_instalacion_usd: number;
   estado: "pendiente" | "pagado";
 }
 
+/** Cobros visibles para la cuenta activa. */
 export async function fetchCobros(): Promise<CobroRow[]> {
   const sb = getSupabase();
   if (!sb) return [];
-  const { data, error } = await sb.from("cobros").select("*").order("created_at", { ascending: false }).limit(100);
+  const { data, error } = await sb
+    .from("cobros")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(100);
   if (error) throw new Error(`cobros: ${error.message}`);
   return (data ?? []) as CobroRow[];
 }
 
+/** Crea el cobro de una solicitud con presupuesto (total con IVA e instalación). */
+export async function prepararPago(solicitudId: string): Promise<{ cobro_id: string }> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { data, error } = await sb.rpc("preparar_pago", { p_solicitud_id: solicitudId });
+  if (error) throw new Error(error.message);
+  return data as { cobro_id: string };
+}
+
+/** Registra el pago de un cobro en la plataforma. Es simulado: no hay pasarela real. */
 export async function pagarCobro(cobroId: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) throw new Error("No hay conexión con la plataforma.");
@@ -366,6 +370,7 @@ export async function pagarCobro(cobroId: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+/** Proveedor devuelto por la búsqueda, con su relevancia. */
 export interface BusquedaProveedor {
   tipo: "stock" | "fabricacion";
   taller_id: string;
@@ -384,6 +389,7 @@ export interface BusquedaProveedor {
   relevancia: number;
 }
 
+/** Respuesta de la búsqueda: criterios, resultados y mejor opción. */
 export interface ResultadoBusqueda {
   origen: "gemini" | "reglas";
   criterios: {
@@ -395,6 +401,8 @@ export interface ResultadoBusqueda {
   };
   proveedores: Provider[];
   mejor: { indice: number; razon: string } | null;
+  /** Explicación para la planta cuando no hay proveedores (p. ej. fuera del catálogo industrial). */
+  mensaje: string | null;
 }
 
 /**
@@ -424,6 +432,7 @@ export async function buscarProveedoresIA(
     criterios?: ResultadoBusqueda["criterios"];
     resultados?: BusquedaProveedor[];
     mejor?: { indice: number; razon: string } | null;
+    mensaje?: string | null;
   };
   if (!res.ok || !data.ok) throw new Error(data.message ?? "No se pudo realizar la búsqueda.");
   const rows = data.resultados ?? [];
@@ -460,6 +469,7 @@ export async function buscarProveedoresIA(
     },
     proveedores,
     mejor: data.mejor ?? null,
+    mensaje: data.mensaje ?? null,
   };
 }
 
@@ -477,6 +487,7 @@ export interface RegistroInput {
   direccion: string;
 }
 
+/** Crea la cuenta (la contraseña se cifra en la base) y devuelve su sesión. */
 export async function registrarCuenta(input: RegistroInput): Promise<{
   perfil_id: string;
   rol: RegistroInput["rol"];
@@ -500,6 +511,7 @@ export async function registrarCuenta(input: RegistroInput): Promise<{
   return data as { perfil_id: string; rol: RegistroInput["rol"]; nombre: string };
 }
 
+/** Comprueba correo y contraseña. Devuelve la cuenta o lanza un error. */
 export async function iniciarSesionCuenta(
   correo: string,
   password: string,
@@ -514,6 +526,7 @@ export async function iniciarSesionCuenta(
   return data as { perfil_id: string; rol: RegistroInput["rol"]; nombre: string; correo: string };
 }
 
+/** Ficha de planta de la cuenta activa, o null si no es planta. */
 export async function fetchPlantaDeSesion(perfilId: string): Promise<PlantaRow | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -526,45 +539,20 @@ export async function fetchPlantaDeSesion(perfilId: string): Promise<PlantaRow |
   return (data as PlantaRow | null) ?? null;
 }
 
-export async function fetchNotificacionesVendedor(tallerId: string) {
-  const sb = getSupabase();
-  if (!sb) return [];
-  const { data, error } = await sb
-    .from("notificaciones")
-    .select("*")
-    .eq("destinatario_rol", "vendedor")
-    .eq("destino", tallerId)
-    .order("created_at", { ascending: false })
-    .limit(50);
-  if (error) throw new Error(`notificaciones: ${error.message}`);
-  return data ?? [];
-}
-
-export async function fetchInventarioDisponible(): Promise<InventarioTallerRow[]> {
-  const sb = getSupabase();
-  if (!sb) return [];
-  const { data, error } = await sb
-    .from("inventario_talleres")
-    .select("id,taller_id,producto,descripcion,cantidad,unidad,precio_usd,disponible")
-    .eq("disponible", true)
-    .gt("cantidad", 0)
-    .limit(100);
-  if (error) throw new Error(`inventario_talleres: ${error.message}`);
-  return (data ?? []) as InventarioTallerRow[];
-}
-
+/** Inventario de un taller. */
 export async function fetchInventarioTaller(tallerId: string): Promise<InventarioTallerRow[]> {
   const sb = getSupabase();
   if (!sb) return [];
   const { data, error } = await sb
     .from("inventario_talleres")
-    .select("id,taller_id,producto,descripcion,cantidad,unidad,precio_usd,disponible")
+    .select("id,taller_id,producto,categoria,descripcion,cantidad,unidad,precio_usd,disponible")
     .eq("taller_id", tallerId)
     .order("producto");
   if (error) throw new Error(`inventario_talleres: ${error.message}`);
   return (data ?? []) as InventarioTallerRow[];
 }
 
+/** Solicitudes de presupuesto visibles en el panel (planta o taller). */
 export async function fetchSolicitudesCotizacion(
   filter: { tallerId?: string; ordenId?: string } = {},
 ): Promise<SolicitudCotizacion[]> {
@@ -582,6 +570,7 @@ export async function fetchSolicitudesCotizacion(
   return (data ?? []) as unknown as SolicitudCotizacion[];
 }
 
+/** Crea orden, solicitud, primer mensaje y aviso al taller (RPC). */
 export async function crearSolicitudPresupuesto(
   input: CrearSolicitudInput,
 ): Promise<CrearSolicitudResultado> {
@@ -604,6 +593,7 @@ export async function crearSolicitudPresupuesto(
   return data as CrearSolicitudResultado;
 }
 
+/** Mensajes del chat de una solicitud, en orden cronológico. */
 export async function fetchMensajesChat(solicitudId: string): Promise<ChatMessage[]> {
   const sb = getSupabase();
   if (!sb) return [];
@@ -616,6 +606,7 @@ export async function fetchMensajesChat(solicitudId: string): Promise<ChatMessag
   return (data ?? []) as ChatMessage[];
 }
 
+/** Envía un mensaje al chat de una solicitud. */
 export async function enviarMensajeChat(
   solicitudId: string,
   rol: "planta" | "vendedor",
@@ -638,11 +629,23 @@ export async function enviarMensajeChat(
   return data as ChatMessage;
 }
 
+/** Datos de la instalación con contratista que ofrece el taller (opcional). */
+export interface OfertaInstalacion {
+  contratistaNombre: string;
+  contratistaEspecialidad: string;
+  precioUsd: number;
+}
+
+/**
+ * Envía la oferta del taller: precio del repuesto, plazo y, si lo ofrece,
+ * la instalación con su contratista. Deja un mensaje en el chat.
+ */
 export async function responderPresupuesto(
   solicitudId: string,
   precioUsd: number,
   plazoHoras: number,
   nombreVendedor: string,
+  instalacion?: OfertaInstalacion | null,
 ): Promise<void> {
   const sb = getSupabase();
   if (!sb) throw new Error("No hay conexión con la plataforma.");
@@ -652,27 +655,66 @@ export async function responderPresupuesto(
       estado: "presupuesto_enviado",
       precio_ofertado_usd: precioUsd,
       plazo_ofertado_hrs: plazoHoras,
+      instalacion_ofrecida: Boolean(instalacion),
+      instalacion_solicitada: false,
+      contratista_nombre: instalacion?.contratistaNombre ?? null,
+      contratista_especialidad: instalacion?.contratistaEspecialidad ?? null,
+      precio_instalacion_usd: instalacion?.precioUsd ?? null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", solicitudId);
   if (error) throw new Error(`No se pudo guardar el presupuesto: ${error.message}`);
-  await enviarMensajeChat(
-    solicitudId,
-    "vendedor",
-    nombreVendedor,
-    `Presupuesto: $${precioUsd.toLocaleString("es-VE")} USD. Tiempo estimado: ${plazoHoras} horas.`,
-  );
+  const texto = instalacion
+    ? `Presupuesto: $${precioUsd.toLocaleString("es-VE")} USD · ${plazoHoras} horas. Incluye instalación con ${instalacion.contratistaNombre} por $${instalacion.precioUsd.toLocaleString("es-VE")} USD (la plataforma suma un recargo).`
+    : `Presupuesto: $${precioUsd.toLocaleString("es-VE")} USD. Tiempo estimado: ${plazoHoras} horas.`;
+  await enviarMensajeChat(solicitudId, "vendedor", nombreVendedor, texto);
 }
 
-export async function aceptarPresupuesto(solicitudId: string): Promise<void> {
+/** La planta decide si incluye la instalación ofrecida (función elegir_instalacion). */
+export async function elegirInstalacion(solicitudId: string, solicitada: boolean): Promise<void> {
   const sb = getSupabase();
   if (!sb) throw new Error("No hay conexión con la plataforma.");
-  const { error } = await sb
-    .from("solicitudes_cotizacion")
-    .update({ estado: "aceptada", updated_at: new Date().toISOString() })
-    .eq("id", solicitudId)
-    .eq("estado", "presupuesto_enviado");
-  if (error) throw new Error(`No se pudo aceptar el presupuesto: ${error.message}`);
+  const { error } = await sb.rpc("elegir_instalacion", {
+    p_solicitud_id: solicitudId,
+    p_solicitada: solicitada,
+  });
+  if (error) throw new Error(error.message);
+}
+
+/** Perfil propio de la cuenta, sin contraseña. */
+export interface PerfilCuenta {
+  perfil_id: string;
+  rol: "comprador" | "vendedor" | "transportista";
+  nombre: string;
+  correo: string;
+  documento: string;
+  telefono: string | null;
+  datos: Record<string, string | number | null>;
+  creado: string;
+}
+
+export async function fetchPerfil(perfilId: string): Promise<PerfilCuenta | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb.rpc("obtener_perfil", { p_perfil_id: perfilId });
+  if (error) throw new Error(error.message);
+  return (data as PerfilCuenta | null) ?? null;
+}
+
+export async function actualizarPerfil(
+  perfilId: string,
+  telefono: string,
+  datos: Record<string, string | number>,
+): Promise<PerfilCuenta> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { data, error } = await sb.rpc("actualizar_perfil", {
+    p_perfil_id: perfilId,
+    p_telefono: telefono,
+    p_datos: datos,
+  });
+  if (error) throw new Error(error.message);
+  return data as PerfilCuenta;
 }
 
 export async function aceptarPresupuestoYCrearEnvio(input: {
@@ -695,32 +737,7 @@ export async function aceptarPresupuestoYCrearEnvio(input: {
   return data as { envio_id: string; flete_codigo: string; estado_envio: string };
 }
 
-export async function crearEnvio(
-  input: Omit<
-    ShipmentRow,
-    | "id"
-    | "created_at"
-    | "updated_at"
-    | "posicion_latitud"
-    | "posicion_longitud"
-    | "simulacion_inicio"
-  >,
-): Promise<ShipmentRow> {
-  const sb = getSupabase();
-  if (!sb) throw new Error("No hay conexión con la plataforma.");
-  const { data, error } = await sb
-    .from("envios")
-    .insert({
-      ...input,
-      estado: "en_camino",
-      simulacion_inicio: new Date().toISOString(),
-    })
-    .select("*")
-    .single();
-  if (error) throw new Error(`No se pudo crear el envío: ${error.message}`);
-  return data as ShipmentRow;
-}
-
+/** Envíos visibles para la cuenta. Con ordenId, solo los de esa orden. */
 export async function fetchEnvios(ordenId?: string): Promise<ShipmentRow[]> {
   const sb = getSupabase();
   if (!sb) return [];
@@ -731,41 +748,33 @@ export async function fetchEnvios(ordenId?: string): Promise<ShipmentRow[]> {
   return (data ?? []) as ShipmentRow[];
 }
 
-// ---------------------------------------------------------------------------
-// Diagnóstico de una orden crítica (Edge Function diagnostico-ia)
-// ---------------------------------------------------------------------------
+/** Unidades permitidas en el inventario; coinciden con la restricción de la base. */
+export const UNIDADES_INVENTARIO = ["piezas", "metros", "pulgadas", "kilos"] as const;
 
-export interface DiagnosticoInput {
-  descripcion_falla: string;
-  planta_nombre?: string;
-  ubicacion_planta?: string;
-  costo_parada_hora_usd?: number;
-  horas_parada_evitadas?: number;
-  persistir?: boolean;
-}
-
-export async function diagnoseCriticalOrder(
-  payload: DiagnosticoInput,
-): Promise<DiagnosticoResultado> {
-  const url = functionUrl("diagnostico-ia");
-  const key = anonKey();
-  if (!url || !key) {
-    throw new Error("Falta la configuración de conexión con la plataforma.");
-  }
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-    },
-    body: JSON.stringify(payload),
+/** Alta de producto en el inventario del taller. Un producto por nombre y taller. */
+export async function crearProductoInventario(input: {
+  tallerId: string;
+  producto: string;
+  categoria: string;
+  descripcion: string;
+  unidad: (typeof UNIDADES_INVENTARIO)[number];
+  cantidad: number;
+  precioUsd: number;
+}): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { error } = await sb.from("inventario_talleres").insert({
+    taller_id: input.tallerId,
+    producto: input.producto.trim(),
+    categoria: input.categoria.trim() || "General",
+    descripcion: input.descripcion.trim(),
+    unidad: input.unidad,
+    cantidad: input.cantidad,
+    precio_usd: input.precioUsd,
+    disponible: input.cantidad > 0,
   });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`diagnostico-ia respondió ${res.status}: ${text}`);
+  if (error) {
+    if (error.code === "23505") throw new Error("Ya tienes un producto con ese nombre.");
+    throw new Error(`No se pudo guardar el producto: ${error.message}`);
   }
-
-  return (await res.json()) as DiagnosticoResultado;
 }

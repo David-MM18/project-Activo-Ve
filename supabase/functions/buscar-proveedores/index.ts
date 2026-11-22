@@ -26,6 +26,7 @@ interface Criterios {
   precio_maximo_usd: number | null;
   distancia_maxima_km: number | null;
   orden: "relevancia" | "precio" | "cercania";
+  fuera_de_catalogo: boolean;
 }
 
 interface Resultado {
@@ -84,7 +85,10 @@ async function gemini(prompt: string, schema: Record<string, unknown>): Promise<
     if (start < 0 || end <= start) return null;
     return JSON.parse(text.slice(start, end + 1));
   } catch (error) {
-    console.error("[buscar-proveedores] fallo Gemini", error instanceof Error ? error.message : error);
+    console.error(
+      "[buscar-proveedores] fallo Gemini",
+      error instanceof Error ? error.message : error,
+    );
     return null;
   }
 }
@@ -103,6 +107,7 @@ function criteriosPorReglas(consulta: string): Criterios {
     precio_maximo_usd: null,
     distancia_maxima_km: null,
     orden: "relevancia",
+    fuera_de_catalogo: false,
   };
 }
 
@@ -126,14 +131,11 @@ function limpiarCriterios(raw: unknown, consulta: string): Criterios {
     precio_maximo_usd: num(r.precio_maximo_usd),
     distancia_maxima_km: num(r.distancia_maxima_km),
     orden,
+    fuera_de_catalogo: r.fuera_de_catalogo === true,
   };
 }
 
-async function buscarEnBase(
-  criterios: Criterios,
-  lat: number,
-  lng: number,
-): Promise<Resultado[]> {
+async function buscarEnBase(criterios: Criterios, lat: number, lng: number): Promise<Resultado[]> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/buscar_proveedores`, {
     method: "POST",
     headers: {
@@ -179,7 +181,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
   const lat = Number(body.planta_latitud);
   const lng = Number(body.planta_longitud);
   if (consulta.length < 3) {
-    return json(400, { ok: false, message: "Describe el repuesto o la falla con al menos 3 letras." });
+    return json(400, {
+      ok: false,
+      message: "Describe el repuesto o la falla con al menos 3 letras.",
+    });
   }
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     return json(400, { ok: false, message: "Marca la ubicación de entrega en el mapa." });
@@ -193,15 +198,19 @@ Deno.serve(async (request: Request): Promise<Response> => {
       precio_maximo_usd: { type: "NUMBER", nullable: true },
       distancia_maxima_km: { type: "NUMBER", nullable: true },
       orden: { type: "STRING", enum: ["relevancia", "precio", "cercania"] },
+      fuera_de_catalogo: { type: "BOOLEAN" },
     },
-    required: ["palabras_clave", "tipo", "orden"],
+    required: ["palabras_clave", "tipo", "orden", "fuera_de_catalogo"],
   };
 
   const criteriosRaw = await gemini(
     [
       "Eres analista de compras industriales en el corredor Puerto Cabello – Valencia – Caracas.",
       "Lee el problema de la planta y propone criterios para buscar proveedores.",
-      "Devuelve palabras clave técnicas (pieza, material, proceso, categoría) que aparezcan en un catálogo industrial.",
+      "El catálogo es industrial: maquinaria, piezas mecánicas, metalmecánica, rodamientos, aceros y fabricación.",
+      "Si el problema es de otra área (electrónica, informática, almacenamiento, redes, software, electrodomésticos), marca fuera_de_catalogo=true y devuelve palabras_clave vacías.",
+      "Nunca conviertas un problema de otra área en piezas mecánicas: un RAID, un servidor o una tarjeta electrónica no es maquinaria industrial.",
+      "Para piezas industriales devuelve palabras clave técnicas (pieza, material, proceso, categoría) que aparezcan en el catálogo.",
       "tipo: usa 'ambos' por defecto para que la planta compare inventario y fabricación.",
       "Usa 'stock' solo si el texto pide explícitamente una pieza ya disponible, y 'fabricacion' solo si pide explícitamente fabricar a medida.",
       "precio_maximo_usd y distancia_maxima_km solo si el texto los pide; si no, null.",
@@ -211,6 +220,18 @@ Deno.serve(async (request: Request): Promise<Response> => {
     schema,
   );
   const criterios = limpiarCriterios(criteriosRaw, consulta);
+
+  if (criterios.fuera_de_catalogo) {
+    return json(200, {
+      ok: true,
+      origen: "gemini",
+      criterios,
+      resultados: [],
+      mejor: null,
+      mensaje:
+        "Esta consulta no corresponde al catálogo industrial de la plataforma (maquinaria, piezas y fabricación). No encontramos proveedores para ella.",
+    });
+  }
 
   let resultados: Resultado[];
   try {
@@ -241,7 +262,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       distancia_km: r.distancia_km,
       coincidencias: r.coincidencias,
     }));
-    const evaluacion = await gemini(
+    const evaluacion = (await gemini(
       [
         "Eres analista de compras. Elige la mejor opción para la planta usando solo los datos entregados.",
         "No inventes proveedores ni precios. Considera coincidencia con el problema, tiempo, precio y distancia.",
@@ -257,7 +278,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
         },
         required: ["indice", "razon"],
       },
-    ) as { indice?: unknown; razon?: unknown } | null;
+    )) as { indice?: unknown; razon?: unknown } | null;
 
     if (
       evaluacion &&
@@ -271,11 +292,23 @@ Deno.serve(async (request: Request): Promise<Response> => {
     }
   }
 
+  if (resultados.length === 0) {
+    return json(200, {
+      ok: true,
+      origen: "reglas",
+      criterios,
+      resultados: [],
+      mejor: null,
+      mensaje:
+        "No encontramos proveedores con coincidencias para esta consulta. Describe la pieza, el material o el proceso con más detalle.",
+    });
+  }
+
   return json(200, {
     ok: true,
     origen,
     criterios,
     resultados,
-    mejor: resultados.length ? mejor : null,
+    mejor: mejor,
   });
 });

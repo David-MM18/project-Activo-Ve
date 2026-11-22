@@ -1,3 +1,8 @@
+/**
+ * Selector de punto en el mapa (Leaflet + OpenStreetMap): tocar o arrastrar el marcador
+ * entrega latitud y longitud. Lo usan el registro (base del transportista, sedes de la
+ * planta/taller), la nueva solicitud y la publicación de rutas.
+ */
 import { useEffect, useRef, useState } from "react";
 import type { Map as LeafletMap, Marker } from "leaflet";
 import { LoaderCircle, MapPin, RefreshCw } from "lucide-react";
@@ -49,6 +54,7 @@ export function LocationPicker({
   useEffect(() => {
     let disposed = false;
     let ownedMap: LeafletMap | null = null;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
     setStatus("loading");
     import("leaflet")
       .then((L) => {
@@ -65,12 +71,16 @@ export function LocationPicker({
           attribution:
             '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
         });
-        tiles.on("load", () => {
+        // Un solo teselo que falla no debe tapar el mapa: se muestra el error
+        // solo si no llega ninguna calle en un tiempo razonable.
+        let loaded = false;
+        tiles.on("tileload", () => {
+          loaded = true;
           if (!disposed) setStatus("ready");
         });
-        tiles.on("tileerror", () => {
-          if (!disposed) setStatus("error");
-        });
+        giveUp = setTimeout(() => {
+          if (!disposed && !loaded) setStatus("error");
+        }, 8000);
         tiles.addTo(map);
         const icon = L.divIcon({
           className: "av-map-icon",
@@ -98,6 +108,7 @@ export function LocationPicker({
       });
     return () => {
       disposed = true;
+      if (giveUp) clearTimeout(giveUp);
       ownedMap?.remove();
       instance.current = null;
       marker.current = null;

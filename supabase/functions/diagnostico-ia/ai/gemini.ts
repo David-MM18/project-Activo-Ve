@@ -30,13 +30,10 @@ function parsearJson(textoRespuesta: string): Record<string, unknown> {
   return JSON.parse(textoRespuesta.slice(inicio, fin + 1));
 }
 
-async function llamarGemini(
-  prompt: string,
-  config: AppConfig,
-): Promise<ResultadoIA> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${
-    encodeURIComponent(config.geminiModel)
-  }:generateContent`;
+async function llamarGemini(prompt: string, config: AppConfig): Promise<ResultadoIA> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    config.geminiModel,
+  )}:generateContent`;
 
   const response = await fetchConTimeout(
     url,
@@ -65,10 +62,9 @@ async function llamarGemini(
     throw new Error(`Gemini respondio ${response.status}: ${detalle}`);
   }
 
-  const payload = await response.json() as GeminiResponse;
-  const textoRespuesta = payload.candidates?.[0]?.content?.parts
-    ?.map((parte) => parte.text ?? "")
-    .join("") ?? "";
+  const payload = (await response.json()) as GeminiResponse;
+  const textoRespuesta =
+    payload.candidates?.[0]?.content?.parts?.map((parte) => parte.text ?? "").join("") ?? "";
 
   if (!textoRespuesta.trim()) {
     throw new Error("Gemini devolvio una respuesta vacia.");
@@ -89,9 +85,7 @@ export async function generarDiagnosticoConGemini(
   config: AppConfig,
 ): Promise<ResultadoIA | null> {
   if (!config.geminiApiKey) {
-    console.warn(
-      "[diagnostico-ia] GEMINI_API_KEY no configurada; se usara matching heuristico.",
-    );
+    console.warn("[diagnostico-ia] GEMINI_API_KEY no configurada; se usara matching heuristico.");
     return null;
   }
 

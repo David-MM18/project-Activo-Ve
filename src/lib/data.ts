@@ -1,3 +1,8 @@
+/**
+ * Datos de demostración que todavía usan algunas vistas (órdenes de ejemplo, rutas de
+ * retorno de muestra, prioridades). Lo que viene de la base de datos se lee desde lib/api.ts.
+ * Tipo `Provider`: forma común de un proveedor en las tarjetas de resultados.
+ */
 export type Priority = "critica" | "alta" | "media";
 export const priorityLabel: Record<Priority, string> = {
   critica: "Crítica",

@@ -17,12 +17,7 @@
 import { cargarConfig } from "./config.ts";
 import { crearClienteSupabase } from "./data/index.ts";
 import { procesarDiagnostico } from "./services/index.ts";
-import {
-  crearCorsHeaders,
-  HttpError,
-  leerJson,
-  responder,
-} from "./shared/index.ts";
+import { crearCorsHeaders, HttpError, leerJson, responder } from "./shared/index.ts";
 
 const config = cargarConfig();
 const cors = crearCorsHeaders(config.allowedOrigin);
@@ -59,10 +54,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
     );
   }
 
-  if (
-    config.demoApiToken &&
-    request.headers.get("x-demo-token") !== config.demoApiToken
-  ) {
+  if (config.demoApiToken && request.headers.get("x-demo-token") !== config.demoApiToken) {
     return responder(
       401,
       {
@@ -101,8 +93,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       {
         ok: false,
         error: "error_interno",
-        message:
-          "No se pudo procesar la orden. Revisa los logs de la Edge Function.",
+        message: "No se pudo procesar la orden. Revisa los logs de la Edge Function.",
       },
       cors,
     );

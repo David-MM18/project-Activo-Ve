@@ -8,8 +8,7 @@ import type {
 } from "../types.ts";
 import type { ClienteSupabase } from "./client.ts";
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export class PersistenciaMatchingError extends Error {
   code?: string;
@@ -21,12 +20,9 @@ export class PersistenciaMatchingError extends Error {
   }
 }
 
-function ordenDesdePayload(
-  body: Record<string, unknown>,
-): OrdenAnalisis | null {
-  const descripcion = typeof body.descripcion_falla === "string"
-    ? body.descripcion_falla.trim()
-    : "";
+function ordenDesdePayload(body: Record<string, unknown>): OrdenAnalisis | null {
+  const descripcion =
+    typeof body.descripcion_falla === "string" ? body.descripcion_falla.trim() : "";
 
   if (!descripcion) return null;
 
@@ -37,10 +33,7 @@ function ordenDesdePayload(
     id: null,
     codigo_orden: texto(body.codigo_orden, "AD-HOC"),
     planta_nombre: texto(body.planta_nombre, "Planta sin identificar"),
-    ubicacion_planta: texto(
-      body.ubicacion_planta,
-      "Zona Industrial de Valencia",
-    ),
+    ubicacion_planta: texto(body.ubicacion_planta, "Zona Industrial de Valencia"),
     descripcion_falla: descripcion,
     costo_parada_hora_usd: costoParada > 0 ? costoParada : 1500,
     horas_parada_evitadas: horasEvitadas > 0 ? horasEvitadas : 48,
@@ -53,9 +46,7 @@ export async function cargarOrden(
   body: Record<string, unknown>,
 ): Promise<OrdenAnalisis | null> {
   const ordenId = typeof body.orden_id === "string" ? body.orden_id : "";
-  const codigo = typeof body.codigo_orden === "string"
-    ? body.codigo_orden.trim()
-    : "";
+  const codigo = typeof body.codigo_orden === "string" ? body.codigo_orden.trim() : "";
 
   if (ordenId && !UUID_RE.test(ordenId)) {
     throw new HttpError(400, "orden_id no es un UUID valido.");
@@ -101,10 +92,7 @@ interface RpcResultado {
 }
 
 type ClienteRpc = {
-  rpc: (
-    nombre: string,
-    parametros: Record<string, unknown>,
-  ) => Promise<RpcResultado>;
+  rpc: (nombre: string, parametros: Record<string, unknown>) => Promise<RpcResultado>;
 };
 
 export async function asignarMatching(

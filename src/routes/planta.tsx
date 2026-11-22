@@ -1,3 +1,16 @@
+/**
+ * Panel de la planta (/planta). Solo para cuentas de tipo comprador (RequiereSesion).
+ *
+ * Pestañas:
+ *  - Órdenes: órdenes de la planta desde v_ordenes_operativas, con taller, transporte y técnico.
+ *  - Solicitudes: chats y presupuestos; desglose de IVA y pago (CobroResumen); aceptar envío.
+ *  - Seguimiento: mapa de envíos (Tracking).
+ *  - Nueva solicitud: describe la falla, marca la entrega en el mapa y busca proveedores
+ *    (buscarProveedoresIA). Solo al pedir presupuesto se crea la orden en la base.
+ *
+ * Al aceptar un presupuesto se elige el transporte más cercano al proveedor con menor
+ * tarifa por hora (elegirTransporte) y se crea el envío con su ruta calculada.
+ */
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { ArrowRight, LoaderCircle, MapPin, PackageSearch, RefreshCw } from "lucide-react";
@@ -24,11 +37,26 @@ import {
   type ResultadoBusqueda,
   type SolicitudCotizacion,
 } from "@/lib/api";
-import { RequiereSesion, UsuarioActual } from "@/components/av/Sesion";
+import { RequiereSesion } from "@/components/av/Sesion";
+import { PerfilCuenta } from "@/components/av/PerfilCuenta";
+import {
+  elegirInstalacion,
+  prepararPago,
+  fetchCobros,
+  fetchConfiguracionCobros,
+  pagarCobro,
+  type CobroRow,
+} from "@/lib/api";
 import { useSesion } from "@/lib/sesion";
 import type { Provider } from "@/lib/data";
 import { formatMoney } from "@/lib/currency";
-import { fetchRoute, formatDistance, formatDuration, reverseGeocode } from "@/lib/routing";
+import {
+  fetchRoute,
+  formatDistance,
+  formatDuration,
+  mismoPunto,
+  reverseGeocode,
+} from "@/lib/routing";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/planta")({
@@ -52,7 +80,7 @@ export const Route = createFileRoute("/planta")({
   component: Planta,
 });
 
-const tabs = ["Órdenes", "Solicitudes", "Seguimiento", "Nueva solicitud"] as const;
+const tabs = ["Órdenes", "Solicitudes", "Seguimiento", "Nueva solicitud", "Mi perfil"] as const;
 type PlantTab = (typeof tabs)[number];
 
 function Planta() {
@@ -143,6 +171,7 @@ function PanelPlanta() {
 
       <Pills options={tabs} value={tab} onChange={setTab} />
 
+      {tab === "Mi perfil" && <PerfilCuenta />}
       {tab === "Nueva solicitud" && (
         <NuevaSolicitud
           onCreated={() => refreshOrders("Solicitudes")}
@@ -468,8 +497,11 @@ function NuevaSolicitud({ onCreated, perfilId }: { onCreated: () => void; perfil
       )}
       {searched && providers.length === 0 && (
         <EmptyState
-          title="No encontramos coincidencias"
-          detail="Prueba describir el material, la pieza o el proceso de fabricación con más detalle."
+          title="No encontramos proveedores para esta consulta"
+          detail={
+            analysis?.mensaje ??
+            "Prueba describir la pieza, el material o el proceso de fabricación con más detalle."
+          }
         />
       )}
     </div>
@@ -568,17 +600,195 @@ function OrdenesOperativas({ rows }: { rows: OrdenOperativa[] }) {
   );
 }
 
+/**
+ * Desglose de IVA y pago. Antes de aceptar muestra el estimado; después,
+ * el cobro real que se genera al iniciar el envío (tabla cobros).
+ */
+function CobroResumen({
+  request,
+  cobro,
+  ivaPct,
+  recargoPct,
+  onPaid,
+}: {
+  request: SolicitudCotizacion;
+  cobro: CobroRow | null;
+  ivaPct: number | null;
+  recargoPct: number | null;
+  onPaid: () => void;
+}) {
+  const [paying, setPaying] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [error, setError] = useState("");
+  if (request.precio_ofertado_usd == null) return null;
+
+  // Incluir o no la instalación ofrecida por el taller (antes de aceptar).
+  async function toggleInstalacion(incluir: boolean) {
+    setChanging(true);
+    setError("");
+    try {
+      await elegirInstalacion(request.id, incluir);
+      onPaid();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cambiar la instalación.");
+    } finally {
+      setChanging(false);
+    }
+  }
+
+  const oferta =
+    request.instalacion_ofrecida && request.estado === "presupuesto_enviado" ? (
+      <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={request.instalacion_solicitada}
+          disabled={changing}
+          onChange={(event) => void toggleInstalacion(event.target.checked)}
+        />
+        <span>
+          Incluir instalación con <strong>{request.contratista_nombre}</strong>
+          {request.contratista_especialidad
+            ? ` (${request.contratista_especialidad})`
+            : ""} por {formatMoney(request.precio_instalacion_usd ?? 0, "USD")}
+          {recargoPct != null && (
+            <span className="block text-xs text-muted-foreground">
+              La plataforma suma un recargo del {recargoPct} % sobre la instalación.
+            </span>
+          )}
+        </span>
+      </label>
+    ) : null;
+
+  if (!cobro) {
+    if (ivaPct == null) return <div className="space-y-3">{oferta}</div>;
+    const instalacion = request.instalacion_solicitada ? (request.precio_instalacion_usd ?? 0) : 0;
+    const recargo = instalacion * ((recargoPct ?? 0) / 100);
+    const subtotal = request.precio_ofertado_usd + instalacion + recargo;
+    const total = subtotal * (1 + ivaPct / 100);
+    return (
+      <div className="space-y-3">
+        {oferta}
+        <p className="rounded-xl bg-muted p-3 text-sm">
+          Total a pagar: {formatMoney(subtotal, "USD")} + IVA {ivaPct} % ={" "}
+          <strong>{formatMoney(total, "USD")}</strong>
+        </p>
+        <Button
+          size="sm"
+          className="w-full rounded-full"
+          disabled={paying}
+          onClick={() => void payFirst()}
+        >
+          {paying && <LoaderCircle className="av-spin" />}
+          Pagar {formatMoney(total, "USD")} para habilitar el envío
+        </Button>
+        {error && (
+          <p role="alert" className="text-xs text-amber">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  // Sin cobro todavía: se genera con el total y se paga antes de iniciar el envío.
+  async function payFirst() {
+    setPaying(true);
+    setError("");
+    try {
+      const preparado = await prepararPago(request.id);
+      await pagarCobro(preparado.cobro_id);
+      onPaid();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo registrar el pago.");
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  async function pay() {
+    setPaying(true);
+    setError("");
+    try {
+      await pagarCobro(cobro!.id);
+      onPaid();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo registrar el pago.");
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl bg-muted p-4 text-sm">
+      <div className="flex justify-between">
+        <span className="text-muted-foreground">Repuesto</span>
+        <span>{formatMoney(request.precio_ofertado_usd, "USD")}</span>
+      </div>
+      {cobro.instalacion_usd > 0 && (
+        <>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Instalación con contratista</span>
+            <span>{formatMoney(cobro.instalacion_usd, "USD")}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Recargo de la plataforma</span>
+            <span>{formatMoney(cobro.recargo_instalacion_usd, "USD")}</span>
+          </div>
+        </>
+      )}
+      <div className="flex justify-between">
+        <span className="text-muted-foreground">IVA {cobro.iva_pct} %</span>
+        <span>{formatMoney(cobro.iva_usd, "USD")}</span>
+      </div>
+      <div className="flex justify-between font-semibold">
+        <span>Total a pagar</span>
+        <span>{formatMoney(cobro.total_pagar_usd, "USD")}</span>
+      </div>
+      {cobro.estado === "pagado" ? (
+        <p className="font-semibold text-mint">Pagado en la plataforma</p>
+      ) : (
+        <Button
+          size="sm"
+          className="w-full rounded-full"
+          disabled={paying}
+          onClick={() => void pay()}
+        >
+          {paying && <LoaderCircle className="av-spin" />}
+          Pagar {formatMoney(cobro.total_pagar_usd, "USD")} en la plataforma
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-amber">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => void }) {
   const [requests, setRequests] = useState<SolicitudCotizacion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [workingId, setWorkingId] = useState<string | null>(null);
+  const [cobros, setCobros] = useState<CobroRow[]>([]);
+  const [iva, setIva] = useState<number | null>(null);
+  const [recargo, setRecargo] = useState<number | null>(null);
 
   async function reload() {
     setLoading(true);
     setError("");
     try {
-      setRequests(await fetchSolicitudesCotizacion());
+      const [rows, cobroRows, config] = await Promise.all([
+        fetchSolicitudesCotizacion(),
+        fetchCobros(),
+        fetchConfiguracionCobros(),
+      ]);
+      setRequests(rows);
+      setCobros(cobroRows);
+      setIva(config["iva_pct"] ?? null);
+      setRecargo(config["recargo_instalacion_pct"] ?? null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudieron cargar las solicitudes.");
     } finally {
@@ -603,6 +813,12 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
       setError(
         "Faltan coordenadas del proveedor o de la planta. Revisa las ubicaciones registradas.",
       );
+      return;
+    }
+    if (
+      mismoPunto({ lat: originLat, lng: originLng }, { lat: destinationLat, lng: destinationLng })
+    ) {
+      setError("El origen y el destino del envío son el mismo punto. Revisa las ubicaciones.");
       return;
     }
     setWorkingId(request.id);
@@ -682,6 +898,13 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
                   <Metric label="Plazo ofrecido" value={`${request.plazo_ofertado_hrs ?? "—"} h`} />
                 </div>
               )}
+              <CobroResumen
+                request={request}
+                cobro={cobros.find((item) => item.solicitud_id === request.id) ?? null}
+                ivaPct={iva}
+                recargoPct={recargo}
+                onPaid={() => void reload()}
+              />
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <ChatModal
                   requestId={request.id}
@@ -690,13 +913,21 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
                   role="planta"
                 />
                 {request.estado === "presupuesto_enviado" && (
-                  <Button disabled={workingId === request.id} onClick={() => void accept(request)}>
+                  <Button
+                    disabled={
+                      workingId === request.id ||
+                      cobros.find((item) => item.solicitud_id === request.id)?.estado !== "pagado"
+                    }
+                    onClick={() => void accept(request)}
+                  >
                     {workingId === request.id ? (
                       <LoaderCircle className="av-spin" />
                     ) : (
                       <ArrowRight />
                     )}
-                    Aceptar e iniciar envío
+                    {cobros.find((item) => item.solicitud_id === request.id)?.estado === "pagado"
+                      ? "Aceptar e iniciar envío"
+                      : "Paga primero para iniciar el envío"}
                   </Button>
                 )}
                 {request.estado === "aceptada" && (

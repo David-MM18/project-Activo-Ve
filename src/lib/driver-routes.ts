@@ -1,3 +1,7 @@
+/**
+ * Estado en memoria de las rutas del transportista para el flujo de entregas de la beta:
+ * ruta activa, cola y completadas. Lo consume la confirmación de entrega por QR.
+ */
 import { routes } from "@/lib/data";
 import { validDeliveryProof, type DeliveryProof } from "@/lib/delivery-proof";
 
@@ -8,10 +12,16 @@ export type DriverJourney = {
   completed: DriverRoute[];
   proofs: DeliveryProof[];
 };
-export type JourneyAction = { type: "accept"; route: DriverRoute } | { type: "complete"; proof?: DeliveryProof };
+export type JourneyAction =
+  { type: "accept"; route: DriverRoute } | { type: "complete"; proof?: DeliveryProof };
 
 export function initialJourney(): DriverJourney {
-  return { active: routes.find((route) => route.id === "R-118") ?? null, queue: [], completed: [], proofs: [] };
+  return {
+    active: routes.find((route) => route.id === "R-118") ?? null,
+    queue: [],
+    completed: [],
+    proofs: [],
+  };
 }
 
 export function acceptanceBlock(journey: DriverJourney, route: DriverRoute): string | null {
@@ -30,7 +40,8 @@ export function journeyReducer(journey: DriverJourney, action: JourneyAction): D
       ? { ...journey, queue: [...journey.queue, action.route] }
       : { ...journey, active: action.route };
   }
-  if (!journey.active || !validDeliveryProof(journey.active.id, action.proof) || !action.proof) return journey;
+  if (!journey.active || !validDeliveryProof(journey.active.id, action.proof) || !action.proof)
+    return journey;
   return {
     active: journey.queue[0] ?? null,
     queue: journey.queue.slice(1),

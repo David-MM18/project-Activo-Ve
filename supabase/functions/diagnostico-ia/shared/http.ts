@@ -29,11 +29,7 @@ export function crearCorsHeaders(allowedOrigin: string): CorsHeaders {
   };
 }
 
-export function responder(
-  status: number,
-  body: unknown,
-  cors: CorsHeaders,
-): Response {
+export function responder(status: number, body: unknown, cors: CorsHeaders): Response {
   return new Response(JSON.stringify(body, null, 2), {
     status,
     headers: {
@@ -44,9 +40,7 @@ export function responder(
   });
 }
 
-export async function leerJson(
-  request: Request,
-): Promise<Record<string, unknown>> {
+export async function leerJson(request: Request): Promise<Record<string, unknown>> {
   let body: unknown;
 
   try {

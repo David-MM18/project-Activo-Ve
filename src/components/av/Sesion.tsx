@@ -1,3 +1,9 @@
+/**
+ * Control de acceso por tipo de cuenta en la interfaz.
+ *  - RequiereSesion: envuelve un panel; si no hay sesión del tipo correcto muestra el aviso
+ *    con "Iniciar sesión" / "Crear cuenta". Así ninguna vista se abre sin registro.
+ *  - UsuarioActual: nombre y botón "Salir" (o "Acceder") en la cabecera de las vistas.
+ */
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { LogOut } from "lucide-react";
@@ -65,7 +71,7 @@ function SesionActiva({ sesion }: { sesion: Sesion }) {
   return (
     <div className="flex items-center gap-2">
       <span className="hidden max-w-[180px] truncate text-sm text-muted-foreground sm:inline">
-        {sesion.nombre}
+        {sesion.rol === "transportista" ? "Cuenta de transportista" : sesion.nombre}
       </span>
       <Button variant="outline" className="rounded-full" onClick={() => cerrarSesion()}>
         <LogOut />

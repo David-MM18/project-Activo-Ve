@@ -1,3 +1,8 @@
+/**
+ * Conversación con el proveedor de una solicitud (Dialog de escritorio, Drawer en móvil,
+ * ambos de Base UI). Lee y escribe en la tabla mensajes_chat y se actualiza en vivo con
+ * Supabase Realtime (canal por solicitud). Requiere requestId: sin solicitud no escribe.
+ */
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { MessageCircle, Send, X } from "lucide-react";
 import { Dialog } from "@base-ui/react/dialog";

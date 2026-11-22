@@ -2,7 +2,11 @@
 // (BCV u otra fuente) reemplaza el cuerpo de fetchDailyRate sin tocar las vistas.
 export type DailyRate = { bsPerUsd: number; source: string; date: string };
 
-export const sampleRate: DailyRate = { bsPerUsd: 236.45, source: "Tasa de ejemplo (BCV)", date: "22/11/2026" };
+export const sampleRate: DailyRate = {
+  bsPerUsd: 236.45,
+  source: "Tasa de ejemplo (BCV)",
+  date: "22/11/2026",
+};
 
 export async function fetchDailyRate(): Promise<DailyRate> {
   return sampleRate;

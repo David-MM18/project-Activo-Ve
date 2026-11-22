@@ -9,16 +9,14 @@ export function normalizar(valor: string): string {
     .toLowerCase();
 }
 
-export function contieneRaiz(
-  textoNormalizado: string,
-  termino: string,
-): boolean {
-  const limpio = normalizar(termino).replace(/[^a-z0-9]+/g, " ").trim();
+export function contieneRaiz(textoNormalizado: string, termino: string): boolean {
+  const limpio = normalizar(termino)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
   if (!limpio) return false;
 
   const raiz = limpio.replace(/(es|s)$/, "");
-  return textoNormalizado.includes(limpio) ||
-    (raiz.length >= 4 && textoNormalizado.includes(raiz));
+  return textoNormalizado.includes(limpio) || (raiz.length >= 4 && textoNormalizado.includes(raiz));
 }
 
 export function texto(valor: unknown, fallback: string): string {
@@ -30,7 +28,5 @@ export function recortar(valor: string, max: number): string {
 }
 
 export function detectarCrossDocking(textoNormalizado: string): boolean {
-  return /cross[\s-]?docking|galpon(es)? pulmon|consolidaci/.test(
-    textoNormalizado,
-  );
+  return /cross[\s-]?docking|galpon(es)? pulmon|consolidaci/.test(textoNormalizado);
 }

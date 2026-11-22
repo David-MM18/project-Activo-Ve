@@ -26,11 +26,7 @@ Deno.test("calcula el impacto con ida, fabricacion y retorno", () => {
 });
 
 Deno.test("sin unidad de flete el ciclo solo incluye fabricacion", () => {
-  const economia = calcularEconomia(
-    ORDEN_DEMO,
-    CANDIDATOS_DEMO.talleres[0],
-    null,
-  );
+  const economia = calcularEconomia(ORDEN_DEMO, CANDIDATOS_DEMO.talleres[0], null);
 
   assertEquals(economia.eta_ida_taller_hrs, 0);
   assertEquals(economia.eta_retorno_empresa_hrs, 0);

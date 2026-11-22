@@ -1,3 +1,9 @@
+/**
+ * Conexión con el backend (Supabase): cliente JS, URL de Edge Functions y claves públicas.
+ * Lee VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY del archivo .env (no se sube al repositorio).
+ * Si faltan, `isSupabaseConfigured` es false y las vistas muestran un aviso en lugar de datos.
+ * Solo se usa la clave anon/publishable: nunca la service_role en el navegador.
+ */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 const envUrl = import.meta.env["VITE_SUPABASE_URL"] as string | undefined;

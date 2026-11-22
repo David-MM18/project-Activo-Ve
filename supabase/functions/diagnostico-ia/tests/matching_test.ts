@@ -62,9 +62,7 @@ Deno.test("respeta una seleccion valida de Gemini", () => {
 });
 
 Deno.test("detecta cross-docking en el texto cuando no hay IA", () => {
-  const texto = normalizar(
-    "La carga requiere cross-docking y galpón pulmón antes de despachar.",
-  );
+  const texto = normalizar("La carga requiere cross-docking y galpón pulmón antes de despachar.");
   const contexto = construirContextoMatching(CANDIDATOS_DEMO, texto);
   const matching = resolverMatching(contexto, {});
 
@@ -87,10 +85,7 @@ Deno.test("puede omitir tecnico y galpon cuando la IA lo indica", () => {
 });
 
 Deno.test("devuelve null si no hay talleres", () => {
-  const contexto = construirContextoMatching(
-    { ...CANDIDATOS_DEMO, talleres: [] },
-    TEXTO_DEMO,
-  );
+  const contexto = construirContextoMatching({ ...CANDIDATOS_DEMO, talleres: [] }, TEXTO_DEMO);
 
   assertEquals(resolverMatching(contexto, {}), null);
 });

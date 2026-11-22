@@ -1,3 +1,8 @@
+/**
+ * Lista de proveedores encontrados para una búsqueda (grupos "Disponible ahora" y
+ * "Fabricación"). Cada tarjeta muestra categoría, unidad, distancia y precio, y permite
+ * solicitar chat y presupuesto (crea la solicitud en la base; el aviso queda en la app).
+ */
 import { useState } from "react";
 import { LoaderCircle, MessageCircle, PackageCheck, Wrench } from "lucide-react";
 import { Card } from "@/components/av/ui";

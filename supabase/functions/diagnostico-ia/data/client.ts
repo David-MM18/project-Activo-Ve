@@ -9,9 +9,7 @@ export type ClienteSupabase = ReturnType<typeof createClient>;
 
 export function crearClienteSupabase(config: AppConfig): ClienteSupabase {
   if (!config.supabaseUrl || !config.supabaseServiceRoleKey) {
-    throw new Error(
-      "Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el entorno.",
-    );
+    throw new Error("Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en el entorno.");
   }
 
   return createClient(config.supabaseUrl, config.supabaseServiceRoleKey, {

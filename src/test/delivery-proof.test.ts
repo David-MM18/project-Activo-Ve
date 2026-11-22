@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { deliveryQr, validDeliveryProof } from "@/lib/delivery-proof";
 import { initialJourney, journeyReducer } from "@/lib/driver-routes";
-const proof = { routeId: "R-118", evidenceName: "nota.pdf", qr: deliveryQr("R-118"), receiver: "María Pérez", consent: true, signerRole: "comprador" as const };
+const proof = {
+  routeId: "R-118",
+  evidenceName: "nota.pdf",
+  qr: deliveryQr("R-118"),
+  receiver: "María Pérez",
+  consent: true,
+  signerRole: "comprador" as const,
+};
 describe("Delivery confirmation requirements", () => {
   it("only accepts the buyer's receipt, not a driver's signature", () => {
     expect(validDeliveryProof("R-118", { ...proof, signerRole: "conductor" })).toBe(false);
   });
-  it("requires a photo or delivery note", () => { expect(validDeliveryProof("R-118", { ...proof, evidenceName: "" })).toBe(false); });
+  it("requires a photo or delivery note", () => {
+    expect(validDeliveryProof("R-118", { ...proof, evidenceName: "" })).toBe(false);
+  });
   it("requires scanning the QR of this delivery", () => {
     expect(validDeliveryProof("R-118", { ...proof, qr: "" })).toBe(false);
     expect(validDeliveryProof("R-118", { ...proof, qr: deliveryQr("R-124") })).toBe(false);

@@ -81,33 +81,116 @@
 }
 
 @keyframes av-enter {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
-@keyframes av-spin { to { transform: rotate(360deg); } }
-@keyframes av-skeleton { 50% { opacity: 0.45; } }
-@keyframes av-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.av-enter, .av-card { animation: av-enter 320ms ease-out both; }
-.av-card { transition: transform 180ms ease, box-shadow 180ms ease; }
-.av-card:hover { transform: translateY(-2px); }
-.av-bar { transform-origin: left; animation: av-bar 650ms ease-out both; transition: width 400ms ease; }
-.av-spin { animation: av-spin 900ms linear infinite; }
-.av-skeleton { animation: av-skeleton 1.2s ease-in-out infinite; }
-main button, header a { transition: transform 160ms ease, background-color 160ms ease, color 160ms ease, border-color 160ms ease; }
-main button:active:not(:disabled), header a:active { transform: scale(0.98); }
-.av-map-pin { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--foreground); background: var(--mint); }
-.av-map-pin--truck { background: var(--primary); }
-.av-map-pin--destination { background: var(--amber); }
-.av-map-pin--user { background: var(--primary); border-color: var(--background); }
-.leaflet-container { font-family: var(--font-sans); background: var(--muted); }
+@keyframes av-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes av-skeleton {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes av-bar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.av-enter,
+.av-card {
+  animation: av-enter 320ms ease-out both;
+}
+.av-card {
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease;
+}
+.av-card:hover {
+  transform: translateY(-2px);
+}
+.av-bar {
+  transform-origin: left;
+  animation: av-bar 650ms ease-out both;
+  transition: width 400ms ease;
+}
+.av-spin {
+  animation: av-spin 900ms linear infinite;
+}
+.av-skeleton {
+  animation: av-skeleton 1.2s ease-in-out infinite;
+}
+main button,
+header a {
+  transition:
+    transform 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease;
+}
+main button:active:not(:disabled),
+header a:active {
+  transform: scale(0.98);
+}
+.av-map-pin {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 3px solid var(--foreground);
+  background: var(--mint);
+}
+.av-map-pin--truck {
+  background: var(--primary);
+}
+.av-map-pin--destination {
+  background: var(--amber);
+}
+.av-map-pin--user {
+  background: var(--primary);
+  border-color: var(--background);
+}
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: var(--muted);
+}
 /* Base UI Drawer (bottom sheet): sigue el gesto de swipe al despedir. */
 .chat-drawer-popup {
-  transform: translateY(calc(var(--drawer-snap-point-offset, 0px) + var(--drawer-swipe-movement-y, 0px)));
+  transform: translateY(
+    calc(var(--drawer-snap-point-offset, 0px) + var(--drawer-swipe-movement-y, 0px))
+  );
 }
 @media (prefers-reduced-motion: reduce) {
-  .av-enter, .av-card, .av-bar, .av-spin, .av-skeleton { animation: none; }
-  .av-card, .av-bar, main button, header a { transition: none; }
-  .av-card:hover, main button:active:not(:disabled), header a:active { transform: none; }
+  .av-enter,
+  .av-card,
+  .av-bar,
+  .av-spin,
+  .av-skeleton {
+    animation: none;
+  }
+  .av-card,
+  .av-bar,
+  main button,
+  header a {
+    transition: none;
+  }
+  .av-card:hover,
+  main button:active:not(:disabled),
+  header a:active {
+    transform: none;
+  }
 }
 
 :root {

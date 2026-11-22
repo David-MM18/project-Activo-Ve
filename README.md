@@ -1,127 +1,240 @@
-# Activo Ve Industrial
+# activo-ve
 
-quiero saber que tipo de diseño me puedes entregar , la app se llama activo-ve en el cual necesito distintas vistan que se aclopen a la problematica
+Plataforma B2B del corredor **Puerto Cabello – Valencia – Caracas**. Conecta:
 
-Un prototipo visual para presentar al jurado — diseña primero el caso unificado y las vistas clave con datos de ejemplo. osea una beta
+- **Planta**: busca repuestos o fabricación, pide presupuesto, paga y sigue el envío.
+- **Taller**: responde solicitudes, ofrece precio, plazo e instalación con contratista, y administra inventario.
+- **Transportista**: publica rutas de retorno con horario y tarifa por hora; recibe envíos.
 
-1. Paleta de Colores
-   Fondo Principal: Negro azulado muy oscuro (#0F141C). Sirve como base de alto contraste para reducir la fatiga visual y hacer resaltar los elementos luminosos.
-   Superficies y Tarjetas: Gris carbón oscuro (#1E232E). Utilizado para delimitar contenedores, módulos de métricas y paneles internos sin necesidad de bordes gruesos.
-   Color de Acento Primario: Verde lima eléctrico (#AEFE2E). Se emplea estratégicamente para llamadas a la acción principales, estados activos en la navegación y elementos destacados.
-   Texto Principal y Contraste: Blanco puro (#FFFFFF). Usado para cifras clave, títulos y el fondo de la sección invertida inferior.
-   Texto Secundario e Iconografía: Gris pizarra neutro (#8E9BAE). Ideal para etiquetas descriptivas, fechas, bordes sutiles e iconos inactivos.
-   Acentos Secundarios (Estados y Gráficos): Verde menta (#31E2A3) y Ámbar (#FFAA00) para barras de progreso y notificaciones menores.
+Todo se paga y se acuerda dentro de la app. El cobro suma IVA (16 %) a la planta y descuenta
+comisión al taller (5 %) y al transportista (10 %). Los porcentajes están en la tabla
+`configuracion_plataforma`.
 
-2. Estructura y Diseño UI/UX
-   Modo Oscuro Híbrido: la mayor parte opera en modo oscuro, y la sección inferior invierte el esquema a fondo blanco (#FFFFFF) para dirigir la atención a lo que requiere acción.
-   Bento Grid y Contenedores Redondeados: la información va en tarjetas modulares con esquinas muy redondeadas. Los indicadores clave van arriba.
-   Navegación tipo Píldora: el menú superior y los filtros de estado usan botones completamente redondeados. El estado activo se resalta con verde lima o blanco sólido.
-   Jerarquía Tipográfica: las cifras van grandes y en blanco, y las etiquetas de contexto con menor opacidad o tamaño para escaneo rápido.
-   Visualización de Datos: en lugar de gráficos complejos, barras de progreso horizontales y grupos de avatares superpuestos para responsables.
-   Arquitectura Maestro-Detalle: la lista de la izquierda funciona como selector y actualiza el panel de detalle a la derecha sin recargar la vista.
+---
 
-Cada vista se divide en varias subvistas.
-
-Pero la parte de costos de pérdida no son relevantes, pero sí el nivel de prioridad: severidad o urgencia y el tiempo estipulado que necesita cada orden. Eso debe estar estructurado en un repo que tengo en GitHub, en la carpeta src.
-
-Agrega el siguiente flujo al comprador, es decir, a la planta: un chat primero con el vendedor, chat de consulta. Luego de acordar y tener los detalles del precio o presupuesto (lo hago por X y lo tengo listo en X tiempo), se realiza la factura, así como el P2P de Binance después de acordar el presupuesto. También hay otra variable que mostrará 2 resultados con el nivel de urgencia (express, tiempo, disponibilidad): si hay empresas cercanas que tengan el producto, y empresas que no lo poseen pero que puedan construirlo en un tiempo estimado.
-
-Las vistas son para los conductores, los vendedores (los talleres que tengan el repuesto o maquinaria) y la planta (la empresa).
-
-Estructura aceptada:
-
-- Conductor: publicar espacio libre, rutas de retorno disponibles, seguimiento de entrega. Mapa del corredor Puerto Cabello – Valencia – Caracas.
-- Vendedor (taller): órdenes que piden pieza o maquinaria, mis ofertas y disponibilidad, inventario y capacidad.
-- Planta (empresa): nueva orden crítica, órdenes activas, detalle de orden, chat con el vendedor y resultados Express / Fabricación.
-- Caso unificado compartido por los tres roles, con línea de tiempo: falla, match, recogida, instalación, despacho.
-- Menú superior en píldoras con el rol activo en verde lima, tres tarjetas de indicadores arriba en cada vista, y una sección blanca invertida para lo que requiere acción.
-
-Empieza a maquetar las tres vistas y el caso compartido con esta estructura.
-
-This project was built with [Lovable](https://lovable.dev).
-
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/27d9ba69-d628-49a8-a4a3-611b0c498ce2).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+## Ejecutar
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+npm install
+cp .env.example .env        # pega VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY
+npm run dev                 # http://localhost:8080
 ```
 
-## Conexión con Supabase
+Sin `.env` la app abre, pero las vistas muestran que falta la conexión.
 
-La planta, el catálogo de proveedores, los chats, los presupuestos y los envíos
-leen/escriben en Supabase. Para probar el flujo real, crea un
-`.env` a partir de `.env.example`:
+### Comprobar la calidad
 
 ```sh
-cp .env.example .env
+npx tsc --noEmit            # tipos
+npm run lint                # eslint (0 errores; 17 advertencias conocidas, ver abajo)
+npm test                    # 23 pruebas (Vitest): registro, rutas del transportista, confirmación de entrega
+npm run build
 ```
 
-y rellena:
+Advertencias conocidas del lint: 10 de `react-hooks/exhaustive-deps` (efectos que usan un
+objeto completo en vez de sus campos) y 7 de `react-refresh/only-export-components` (6 en
+`src/components/ui/`, generados por shadcn, y 1 en `DeliverySession.tsx`). No bloquean nada.
 
+---
+
+## Mapa del código
+
+### Interfaz (`src/`)
+
+| Ruta / carpeta | Qué contiene |
+|---|---|
+| `src/routes/index.tsx` | Portada con el mapa del corredor. Enlaza a `/acceso?rol=...` por tipo de cuenta. |
+| `src/routes/planta.tsx` | Panel de la planta (`/planta`). Órdenes, solicitudes, pago, seguimiento, nueva solicitud, perfil. Solo cuentas `comprador`. |
+| `src/routes/vendedor.tsx` | Panel del taller (`/vendedor`). Solicitudes con oferta e instalación, inventario, envíos, perfil. Solo `vendedor`. |
+| `src/routes/conductor.tsx` | Panel del transportista (`/conductor`). Envíos asignados, publicar ruta, rutas publicadas, perfil. Solo `transportista`. |
+| `src/routes/acceso.tsx`, `registro.tsx` | Inicio de sesión y registro (usan `Access`). |
+| `src/routes/__root.tsx` | Raíz de TanStack Start: cabecera HTML, React Query y la sesión de entrega en memoria. |
+| `src/components/av/Access.tsx` | Formulario de inicio de sesión y de registro por tipo de cuenta. |
+| `src/components/av/Sesion.tsx` | `RequiereSesion` (protege las vistas) y `UsuarioActual` (cabecera). |
+| `src/components/av/PerfilCuenta.tsx` | Pestaña "Mi perfil" de cada panel: datos de la cuenta y edición de lo propio. |
+| `src/components/av/ProviderResults.tsx` | Tarjetas de proveedores de una búsqueda. |
+| `src/components/av/ChatModal.tsx` | Conversación de una solicitud. |
+| `src/components/av/Tracking.tsx` | Lista de envíos, estado y mapa de cada uno. |
+| `src/components/av/ShipmentMap.tsx` | Mapa de un envío: origen, destino, ruta por carretera y recorrido simulado. |
+| `src/components/av/LocationPicker.tsx` | Selector de punto en el mapa (registro, solicitud, publicación de rutas). |
+| `src/components/av/CorridorLeafletMap.tsx` | Mapa del corredor de la portada: ruta entre nodos y ubicación GPS. |
+| `src/components/av/DeliverySession.tsx`, `DeliveryConfirmation.tsx` | Confirmación de entrega por QR de la beta. **Solo en memoria**; ver "Pendiente". |
+| `src/components/av/ui.tsx` | Piezas visuales: `Shell`, `Card`, `Kpi`, `Pills`, `PageTitle`... |
+| `src/components/ui/` | Componentes base generados por shadcn. No se editan a mano. |
+| `src/lib/api.ts` | **Única capa de datos** de la interfaz: RPC, consultas y funciones de Gemini. |
+| `src/lib/supabase.ts` | Cliente de Supabase y URLs de las Edge Functions, desde `.env`. |
+| `src/lib/sesion.ts` | Sesión en el navegador (`perfilId`, `rol`) y `useSesion()`. |
+| `src/lib/routing.ts` | Rutas con OSRM (dos servidores, con reintento), dirección con Nominatim y `mismoPunto`. |
+| `src/lib/registration.ts` | Reglas de validación del registro, RIF/cédula y tipos de cuenta. |
+| `src/lib/delivery-proof.ts`, `driver-routes.ts` | Reglas puras de la confirmación de entrega de la beta. Cubiertas por pruebas. |
+| `src/lib/data.ts` | Datos de demostración heredados (rutas de muestra, prioridades) y el tipo `Provider`. |
+| `src/lib/currency.ts`, `utils.ts` | Formato de dinero y clases de estilo. |
+| `src/lib/error-*.ts`, `lovable-error-reporting.ts` | Captura de errores de la plantilla de la que viene el proyecto. |
+| `src/test/` | Pruebas (Vitest): registro, rutas de la beta, validación de entregas y rutas de la app. |
+| `src/styles.css` | Tema oscuro, tokens de color y animaciones (respetan reduced-motion). |
+| `public/logo.svg`, `public/favicon.ico` | Logo provisional "AV" (favicon y encabezado). Sustituir por el logo definitivo cuando exista. |
+
+### Backend (`supabase/`)
+
+| Archivo | Qué hace |
+|---|---|
+| `migrations/20261121_init_schema.sql` | Tablas base, vistas `v_ordenes_operativas` y `v_resumen_operacion`, RPC de matching. |
+| `migrations/20261121_seed_demo.sql` | Datos de demostración originales y `reset_demo_data()`. |
+| `migrations/20261122_economics_ciclo.sql` | Costo logístico (tarifa base + tarifa por hora). |
+| `migrations/20261123_marketplace_workflow.sql` | Plantas, inventario, solicitudes, chat, notificaciones y envíos con ruta. |
+| `migrations/20261124_busqueda_relevante.sql` | Distancia y primera búsqueda por relevancia. Reemplazada por la de 20261127. |
+| `migrations/20261125_cuentas_y_filtros.sql` | Cuentas (`perfiles`, contraseña cifrada), `registrar_perfil`, `iniciar_sesion`, filtros. |
+| `migrations/20261126_perfiles_cobros.sql` | Perfil de taller, `publicar_ruta_transportista`, cobros con IVA y comisión, `pagar_cobro`. |
+| `migrations/20261127_solo_coincidencias.sql` | La búsqueda devuelve solo coincidencias reales (palabra completa, sin acentos). |
+| `migrations/20261128_inventario_categoria.sql` | Categoría y unidades del inventario (piezas, metros, pulgadas, kilos). |
+| `migrations/20261129_documento_por_tipo.sql` | Cédula V/E para transportistas y RIF J/G para empresas. |
+| `migrations/20261130_perfil_instalacion.sql` | `obtener_perfil`, `actualizar_perfil`, instalación con contratista (`elegir_instalacion`) y recargo. |
+| `migrations/20261131_pago_antes_envio.sql` | `preparar_pago`; el envío exige cobro pagado; la instalación queda fija al crear el cobro. |
+| `functions/buscar-proveedores/` | Edge Function: Gemini propone criterios y elige la mejor opción; la base filtra. |
+| `functions/diagnostico-ia/` | Edge Function heredada de diagnóstico. **La interfaz ya no la llama.** Candidata a retirar. |
+| `scripts/datos_simulados.sql` | Cuentas, inventario, rutas y solicitudes de demostración (idempotente). |
+| `scripts/reset_demo.sql`, `smoke_test.sql` | Demo original y prueba de humo con `ROLLBACK`. |
+| `config.toml` | Nombre del proyecto y configuración de funciones. |
+
+Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121_seed_demo`,
+`20261122_economics_ciclo`, `20261123_marketplace_workflow`, `20261124_busqueda_relevante`,
+`20261125_cuentas_y_filtros`, `20261126_perfiles_cobros`, `20261127_solo_coincidencias`,
+`20261128_inventario_categoria`, `20261129_documento_por_tipo`, `20261130_perfil_instalacion`,
+`20261131_pago_antes_envio`.
+
+---
+
+## Flujos principales
+
+### 1. Cuentas
+1. El usuario abre `/acceso?rol=...` o `/registro` (`Access.tsx`).
+2. `registrar_perfil` genera el UUID, cifra la contraseña (bcrypt con pgcrypto) y crea la ficha:
+   `plantas` (comprador), `talleres` (vendedor) o solo el perfil con su vehículo (transportista).
+3. `iniciar_sesion` compara el hash. La sesión guardada en el navegador (`sesion.ts`) decide
+   qué panel se abre (`RequiereSesion`).
+
+### 2. Búsqueda y presupuesto (planta)
+1. La planta describe la falla y marca el punto de entrega en el mapa (`NuevaSolicitud`).
+2. `buscarProveedoresIA` llama a `buscar-proveedores`: Gemini propone criterios (palabras, tipo,
+   precio, distancia, orden), `buscar_proveedores` los aplica y calcula la relevancia, y Gemini
+   elige la mejor opción. Si nada coincide, la interfaz lo dice; no muestra resultados sin relación.
+3. `crearSolicitudPresupuesto` crea la orden, la solicitud, el primer mensaje y el aviso al taller.
+4. El taller responde con precio y plazo (`responderPresupuesto`) y ve lo que recibe después de
+   la comisión. Puede ofrecer **instalación con un contratista** (nombre, especialidad y precio).
+5. La planta decide si incluye la instalación (`elegir_instalacion`). Ya no se puede cambiar
+   cuando existe el cobro.
+
+### 3. Pago y envío (el pago va antes)
+1. Con el presupuesto recibido, la planta pulsa **Pagar … para habilitar el envío**.
+   `prepararPago` crea el cobro con el total (repuesto + instalación + recargo + IVA) y
+   `pagarCobro` lo marca como pagado.
+2. Solo con el cobro pagado se habilita **Aceptar e iniciar envío**. Antes, el botón dice
+   "Paga primero para iniciar el envío".
+3. `aceptarPresupuestoYCrearEnvio` calcula la ruta por carretera (OSRM), elige el transporte más
+   cercano con tarifa por hora más baja (`elegirTransporte`) y crea el envío con su ruta.
+4. En la base:
+   - `exigir_pago_antes_de_envio` rechaza cualquier envío cuya solicitud no tenga cobro pagado.
+   - `calcular_cobro_envio` asocia el cobro al envío y calcula la ganancia del transportista.
+5. El pago es simulado: queda registrado, pero no hay pasarela real (ver "Pendiente").
+
+### 4. Ruta del transportista
+1. `publicarRutaTransportista` llama a la RPC con el perfil, el horario, origen, destino y tarifa
+   por hora. El servidor toma la capacidad del vehículo del perfil; la interfaz no la muestra.
+2. La tarifa de retorno se calcula en el servidor: `tarifa base + tarifa por hora × (ida + retorno)`.
+   El transportista ve solo su ganancia por viaje (90 % de la tarifa).
+
+### 5. Mapas y rutas
+- **Mapas**: Leaflet con tiles de OpenStreetMap.
+- **Rutas**: OSRM (`routing.ts`). Usa `router.project-osrm.org` y, si limita o no responde,
+  `routing.openstreetmap.de`, con un reintento.
+- **Dirección** desde un punto del mapa: Nominatim. Si no responde, se muestra la coordenada.
+- **Sin líneas rectas**: un envío guardado con solo origen y destino (datos antiguos) no se dibuja
+  como ruta. `ShipmentMap` calcula la ruta por carretera en ese momento; si OSRM no responde,
+  lo indica y ofrece reintentar.
+- **Mismo origen y destino**: se rechaza con un mensaje, en la publicación, en la solicitud y en
+  el mapa del corredor.
+- **Selector de punto**: el error de calles solo aparece si no carga ninguna casilla en 8 segundos.
+- **GPS**: el botón "Mi ubicación" del mapa de la portada usa la geolocalización del navegador.
+
+### 6. Perfil
+Cada panel tiene la pestaña **Mi perfil** (`PerfilCuenta.tsx`). `obtener_perfil` devuelve los datos
+de la cuenta sin la contraseña; `actualizar_perfil` guarda solo los campos propios de cada rol:
+teléfono; procesos, materiales y tarifa para el taller (se sincronizan con su ficha); vehículo,
+carga máxima y zona para el transportista.
+
+---
+
+## Datos de demostración
+
+Carga cuentas, inventario, rutas y solicitudes de ejemplo (idempotente, se puede repetir):
+
+```sh
+supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
 ```
-VITE_SUPABASE_URL=https://<tu-proyecto>.supabase.co
-VITE_SUPABASE_ANON_KEY=<tu anon key>
+
+**Contraseña de todas las cuentas de demostración: `demo1234`**
+
+| Vista | Correo | Qué encuentras |
+|---|---|---|
+| Planta | `planta1@demo.com` | Alimentos del Centro. Una solicitud esperando respuesta del taller. |
+| Planta | `planta2@demo.com` | Envases Carabobo. Presupuesto con instalación y un envío aceptado. |
+| Taller | `taller1@demo.com` | Metalmecánica Castillito. Una solicitud nueva por responder. |
+| Taller | `taller2@demo.com` | Mecanizados Los Guayos. Un envío aceptado y su cobro. |
+| Taller | `taller3@demo.com` | Rodamientos y Ejes Valencia. Presupuesto con instalación ya enviado. |
+| Transportista | `transporte1@demo.com` | Juan Pérez (Caracas). Ruta publicada y envío asignado con su ganancia. |
+| Transportista | `transporte2@demo.com` | María Rivas. Ruta Puerto Cabello – Valencia. |
+| Transportista | `transporte3@demo.com` | Carlos Díaz. Ruta Valencia – Caracas. |
+
+Las cuentas anteriores (`*.activo.test`) siguen existiendo con su contraseña original.
+
+---
+
+## Configuración
+
+| Variable | Dónde | Uso |
+|---|---|---|
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | `.env` (no se sube) | Conexión del navegador. Solo claves públicas. |
+| `VITE_SUPABASE_FUNCTION_URL` | `.env` (opcional) | URL de las Edge Functions si no es la estándar. |
+| `GEMINI_API_KEY` | Secreto de Supabase (`supabase secrets set`) | Gemini en `buscar-proveedores`. |
+| `GEMINI_MODEL` | Secreto (opcional) | Por defecto `gemini-3.1-flash-lite`. |
+| `iva_pct`, `comision_proveedor_pct`, `comision_transportista_pct`, `recargo_instalacion_pct` | Tabla `configuracion_plataforma` | IVA, comisiones y recargo de instalación. Cambian sin tocar código. |
+
+---
+
+## Despliegue
+
+```sh
+supabase login --token <token>            # o: supabase login
+supabase link --project-ref <PROJECT_REF>
+supabase db query --file supabase/migrations/<archivo>.sql --remote --yes   # migraciones nuevas
+supabase functions deploy buscar-proveedores --no-verify-jwt --yes
+supabase secrets set GEMINI_API_KEY=... --yes
 ```
 
-En **Planta → Nueva solicitud**, Gemini analiza la descripción y la app consulta
-inventario y talleres sembrados en Supabase. La búsqueda no guarda una orden:
-al seleccionar **Solicitar chat y presupuesto**, se crean la orden, la solicitud,
-el primer mensaje y la notificación en la base. El vendedor contesta desde
-**Vendedor → Solicitudes**. Al aceptar el presupuesto, se calcula una ruta con
-OSRM usando las coordenadas seleccionadas por la planta y las coordenadas del
-proveedor; se guarda el envío y se muestra en **Seguimiento** y
-**Conductor → Envíos asignados**.
+---
 
-Los movimientos del vehículo son simulados; no son GPS real. Los contactos demo
-usan `.example.test`, así que la notificación aparece en la bandeja dentro de la
-app, pero no se envía a un correo/Telegram real hasta registrar destinos válidos
-y configurar un proveedor de correo o un bot de Telegram.
+## Seguridad del prototipo (importante)
 
-El backend vive en `supabase/` (migraciones + Edge Function). Ver
-[`supabase/README.md`](./supabase/README.md) para desplegarlo.
+- Las tablas de negocio tienen RLS abierto (`hackathon_acceso_total`) para el prototipo.
+- `perfiles` no se puede leer desde el navegador: solo `registrar_perfil` e `iniciar_sesion` la
+  tocan. El hash nunca sale de la base.
+- La sesión es un registro en el navegador, no un token firmado. Antes de producción: migrar a
+  Supabase Auth, cerrar el RLS por usuario y no exponer la capacidad de la flota.
 
-### Desplegar el backend (migraciones + función)
+---
 
-1. **Crear** un proyecto en [Supabase](https://supabase.com) (o usar uno existente).
+## Pendiente
 
-2. **Migraciones** — en **Dashboard → SQL Editor**, pegar en orden:
-   - `supabase/migrations/20261121_init_schema.sql` (tablas, vistas, RPCs y la
-     fórmula Uber ya incluida).
-   - `supabase/migrations/20261121_seed_demo.sql` (datos de demo).
-   - `supabase/migrations/20261123_marketplace_workflow.sql` (planta, inventario,
-     solicitudes, chat, notificaciones y envíos con rutas).
-
-3. **Edge Function** — instalar la CLI y desplegar:
-
-   ```sh
-   npm i -g supabase            # o: npx supabase
-   supabase login
-   npm run supabase:link -- <PROJECT_REF>   # = supabase link --project-ref <ref>
-   npm run functions:deploy                 # = supabase functions deploy diagnostico-ia --no-verify-jwt
-   ```
-
-4. **Secreto de Gemini (opcional)** — sin él, el diagnóstico usa el fallback
-   heurístico (no necesita internet):
-
-   ```sh
-   supabase secrets set GEMINI_API_KEY=tu_clave
-   ```
-
-   Modelo predeterminado: `gemini-3.1-flash-lite`; se puede cambiar con el
-   secreto `GEMINI_MODEL`.
-
-5. **Conectar el front**: pega `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` en
-   `.env` y reinicia `npm run dev`.
+- **Pasarela real de pago.** El cobro se registra, no se cobra con tarjeta ni con Binance.
+- **Confirmación de entrega por QR.** El flujo de `DeliverySession` y `DeliveryConfirmation` vive
+  solo en memoria y el panel del transportista no lo inicia; hoy no se muestra en la práctica.
+  Decidir: conectarlo a la base o retirarlo.
+- **Edge Function `diagnostico-ia`.** La interfaz ya no la llama. Retirarla o documentarla como
+  servicio aparte.
+- **Notificaciones.** Hoy el aviso queda dentro de la app. El formulario de registro todavía
+  ofrece Telegram como canal preferido; debería quitarse o conectarse de verdad.
+- **Datos de `src/lib/data.ts`.** Rutas y prioridades de muestra que algunas vistas aún usan.
+- **Contratista.** Se registra como texto dentro de la oferta; no tiene cuenta propia.
+- **Calidad de Gemini.** Falta medir la búsqueda con más casos reales.
+- **Advertencias de lint.** Las 10 de dependencias de efectos se pueden resolver una por una.
+- **Cuentas antiguas** `*.activo.test`: borrarlas o cambiar su contraseña.

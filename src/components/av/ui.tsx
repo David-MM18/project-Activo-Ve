@@ -1,3 +1,8 @@
+/**
+ * Piezas visuales compartidas: Shell (cabecera con la cuenta activa y contenedor), PageTitle,
+ * Card, Kpi, Bar, Pills (píldoras), PriorityBadge, SlaBar, ActionZone.
+ * La cabecera no tiene menú de vistas: se entra solo por registro o inicio de sesión.
+ */
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
@@ -10,8 +15,14 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5">
-        <Link to="/" className="font-display text-2xl font-bold tracking-tight">
-          activo<span className="text-primary">-ve</span>
+        <Link
+          to="/"
+          className="flex items-center gap-3 font-display text-2xl font-bold tracking-tight"
+        >
+          <img src="/logo.svg" alt="" width={36} height={36} className="h-9 w-9" />
+          <span>
+            activo<span className="text-primary">-ve</span>
+          </span>
         </Link>
         <UsuarioActual />
       </header>
@@ -72,21 +83,6 @@ export function Bar({
         className={cn("av-bar h-full rounded-full", c)}
         style={{ width: `${Math.min(100, value)}%` }}
       />
-    </div>
-  );
-}
-
-export function Avatars({ people }: { people: string[] }) {
-  return (
-    <div className="flex -space-x-2">
-      {people.map((p) => (
-        <span
-          key={p}
-          className="grid h-8 w-8 place-items-center rounded-full border-2 border-background bg-secondary text-[10px] font-semibold"
-        >
-          {p}
-        </span>
-      ))}
     </div>
   );
 }

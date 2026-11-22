@@ -1,3 +1,13 @@
+/**
+ * Panel del transportista (/conductor). Solo para cuentas de tipo transportista.
+ *
+ * Pestañas:
+ *  - Envíos asignados: ganancia por hora (90 % de la tarifa) y mapa de envíos.
+ *  - Publicar ruta: tipo de transporte, hora de salida, origen y destino en el mapa
+ *    (la dirección se llena sola), tarifa por hora. La capacidad del vehículo no se pide
+ *    aquí: la toma el servidor del perfil (RPC publicar_ruta_transportista).
+ *  - Mis rutas publicadas: horario, ruta y tarifa neta. Sin matrícula ni datos personales.
+ */
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { CheckCheck, LoaderCircle, MapPin, Truck } from "lucide-react";
@@ -7,9 +17,11 @@ import { Tracking } from "@/components/av/Tracking";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  fetchCobros,
   fetchEnvios,
   fetchFletes,
   publicarRutaTransportista,
+  type CobroRow,
   type FleteRow,
   type ShipmentRow,
 } from "@/lib/api";
@@ -18,21 +30,22 @@ import {
   fetchRoute,
   formatDistance,
   formatDuration,
+  mismoPunto,
   reverseGeocode,
   type LatLng,
 } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 import { RequiereSesion } from "@/components/av/Sesion";
+import { PerfilCuenta } from "@/components/av/PerfilCuenta";
 import { useSesion } from "@/lib/sesion";
 
 /** El conductor recibe el 90 % de la tarifa publicada (comisión de la plataforma del 10 %). */
 const DRIVER_SHARE = 0.9;
 
-const tabs = ["Envíos asignados", "Publicar ruta", "Mis rutas publicadas"] as const;
+const tabs = ["Envíos asignados", "Publicar ruta", "Mis rutas publicadas", "Mi perfil"] as const;
 type Tab = (typeof tabs)[number];
 
 const vehicleTypes = ["Furgón", "Plataforma", "Camión NPR", "Camioneta", "Refrigerado"];
-
 
 export const Route = createFileRoute("/conductor")({
   head: () => ({
@@ -69,13 +82,20 @@ function PanelConductor() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [cobros, setCobros] = useState<CobroRow[]>([]);
+
+  // Solo las rutas, envíos y cobros de esta cuenta (filtrados por perfil_id).
   useEffect(() => {
+    if (!sesion) return;
     let cancelled = false;
-    Promise.all([fetchFletes(true), fetchEnvios()])
-      .then(([freightRows, shipmentRows]) => {
+    Promise.all([fetchFletes(true), fetchEnvios(), fetchCobros()])
+      .then(([freightRows, shipmentRows, cobroRows]) => {
         if (cancelled) return;
-        setFletes(freightRows);
-        setShipments(shipmentRows);
+        const mine = freightRows.filter((row) => row.perfil_id === sesion.perfilId);
+        const mineIds = new Set(mine.map((row) => row.id));
+        setFletes(mine);
+        setShipments(shipmentRows.filter((row) => row.flete_id && mineIds.has(row.flete_id)));
+        setCobros(cobroRows);
       })
       .catch((cause: unknown) => {
         if (!cancelled)
@@ -87,7 +107,7 @@ function PanelConductor() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sesion?.perfilId]);
 
   const available = fletes.filter((flete) => flete.estado === "en_ruta");
   const activeShipments = shipments.filter((shipment) => shipment.estado === "en_camino");
@@ -137,18 +157,19 @@ function PanelConductor() {
       )}
 
       {tab === "Envíos asignados" && (
-        <AssignedTab loading={loading} shipments={shipments} fletes={fletes} />
+        <AssignedTab loading={loading} shipments={shipments} cobros={cobros} />
       )}
       {tab === "Publicar ruta" && (
         <PublishTab
           perfilId={sesion?.perfilId ?? ""}
-          onPublished={(created) => {
-            setFletes((current) => [created, ...current]);
+          onPublished={() => {
+            void fetchFletes(true).then(setFletes);
             setNotice("Ruta publicada. Las plantas ya pueden verla al buscar transporte.");
             setTab("Mis rutas publicadas");
           }}
         />
       )}
+      {tab === "Mi perfil" && <PerfilCuenta />}
       {tab === "Mis rutas publicadas" && (
         <PublishedTab loading={loading} fletes={fletes} available={available.length} />
       )}
@@ -156,65 +177,85 @@ function PanelConductor() {
   );
 }
 
+/**
+ * Envíos asignados a esta cuenta con la ganancia de cada viaje.
+ * La ganancia viene de la tabla cobros (tarifa menos la comisión del transportista),
+ * así coincide con lo que la plataforma le paga.
+ */
 function AssignedTab({
   loading,
   shipments,
-  fletes,
+  cobros,
 }: {
   loading: boolean;
   shipments: ShipmentRow[];
-  fletes: FleteRow[];
+  cobros: CobroRow[];
 }) {
   if (loading) return <LoadingCard />;
   if (shipments.length === 0) {
     return (
       <EmptyCard
         title="Aún no tienes envíos asignados"
-        detail="Cuando una planta acepte el presupuesto y elija tu ruta, el envío aparecerá aquí con el mapa de recorrido."
+        detail="Cuando una planta acepte un presupuesto y elija tu ruta, el envío aparecerá aquí con lo que ganarás."
       />
     );
   }
-  const current = shipments[0];
-  const flete = fletes.find((item) => item.id === current?.flete_id);
-  const hourly = flete ? flete.tarifa_hora_usd * DRIVER_SHARE : null;
-  const tripEstimate =
-    flete != null
-      ? (flete.tarifa_base_usd +
-          flete.tarifa_hora_usd * (flete.eta_horas + flete.eta_retorno_horas)) *
-        DRIVER_SHARE
-      : null;
+  const totalGanancia = shipments.reduce((total, shipment) => {
+    const cobro = cobros.find((item) => item.envio_id === shipment.id);
+    return total + (cobro?.neto_transportista_usd ?? 0);
+  }, 0);
 
   return (
     <div className="space-y-6">
-      {flete && hourly != null && tripEstimate != null && (
-        <Card>
-          <p className="text-sm font-semibold text-primary">Tu ganancia en este viaje</p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <Metric label="Tarifa por hora" value={formatMoney(hourly, "USD")} />
-            <Metric label="Ganancia estimada del viaje" value={formatMoney(tripEstimate, "USD")} />
-            <Metric
-              label="Tiempo estimado"
-              value={formatDuration((flete.eta_horas + flete.eta_retorno_horas) * 60)}
-            />
-          </div>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Recibes el 90 % de la tarifa publicada: la plataforma descuenta un 10 % de comisión.
-          </p>
-        </Card>
-      )}
-      <Tracking role="transportista" />
+      <Card>
+        <p className="text-sm font-semibold text-primary">Tus ganancias por envíos</p>
+        <p className="mt-2 font-display text-3xl font-bold">{formatMoney(totalGanancia, "USD")}</p>
+        <p className="mt-2 text-xs text-muted-foreground">
+          Monto neto: tarifa del viaje menos la comisión de la plataforma (10 %).
+        </p>
+      </Card>
+
+      <section className="space-y-3">
+        {shipments.map((shipment) => {
+          const cobro = cobros.find((item) => item.envio_id === shipment.id);
+          return (
+            <Card key={shipment.id} className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">
+                  {shipment.estado === "en_camino" ? "En camino" : shipment.estado}
+                </p>
+                <p className="mt-1 break-words font-semibold">
+                  {shipment.origen_nombre} → {shipment.destino_nombre}
+                </p>
+                {shipment.duracion_minutos != null && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {formatDistance(shipment.distancia_km ?? 0)} ·{" "}
+                    {formatDuration(shipment.duracion_minutos)}
+                  </p>
+                )}
+              </div>
+              <div className="text-right">
+                <p className="text-xs text-muted-foreground">Ganancia del viaje</p>
+                <p className="font-display text-2xl font-bold text-mint">
+                  {cobro ? formatMoney(cobro.neto_transportista_usd, "USD") : "Calculando…"}
+                </p>
+              </div>
+            </Card>
+          );
+        })}
+      </section>
+
+      <Tracking
+        role="transportista"
+        fleteIds={shipments
+          .map((shipment) => shipment.flete_id)
+          .filter((id): id is string => Boolean(id))}
+      />
     </div>
   );
 }
 
-function PublishTab({
-  perfilId,
-  onPublished,
-}: {
-  perfilId: string;
-  onPublished: () => void;
-}) {
-  const [empresa, setEmpresa] = useState("");
+function PublishTab({ perfilId, onPublished }: { perfilId: string; onPublished: () => void }) {
   const [tipo, setTipo] = useState(vehicleTypes[0]!);
   const [salida, setSalida] = useState(() => {
     const date = new Date();
@@ -259,11 +300,12 @@ function PublishTab({
     };
   }, [destino?.lat, destino?.lng]);
 
-
   async function calculate() {
     setError("");
     setQuote(null);
     if (!origen || !destino) return setError("Marca el origen y el destino en los mapas.");
+    if (mismoPunto(origen, destino))
+      return setError("El origen y el destino son el mismo punto. Marca dos lugares distintos.");
     if (Number(tarifaHora) <= 0) return setError("Indica una tarifa por hora mayor que cero.");
     setBusy("calc");
     try {
@@ -291,14 +333,12 @@ function PublishTab({
 
   async function publish() {
     setError("");
-    if (!empresa.trim()) return setError("Indica el nombre de tu empresa.");
     if (!origen || !destino || !quote) return setError("Calcula la ruta antes de publicarla.");
     if (!salida) return setError("Indica la hora en la que sales.");
     setBusy("publish");
     try {
       await publicarRutaTransportista({
         perfilId,
-        empresa,
         tipoUnidad: tipo,
         origenNombre: origenDir || `${origen.lat.toFixed(5)}, ${origen.lng.toFixed(5)}`,
         destinoNombre: destinoDir || `${destino.lat.toFixed(5)}, ${destino.lng.toFixed(5)}`,
@@ -310,7 +350,6 @@ function PublishTab({
         etaRetornoHoras: quote.retornoMin / 60,
       });
       onPublished();
-      setEmpresa("");
       setOrigen(null);
       setDestino(null);
       setQuote(null);
@@ -333,15 +372,6 @@ function PublishTab({
 
       <Card className="space-y-6">
         <div className="grid gap-4 sm:grid-cols-3">
-          <label className="block text-sm font-medium">
-            Empresa transportista
-            <Input
-              value={empresa}
-              onChange={(e) => setEmpresa(e.target.value)}
-              placeholder="Nombre de tu empresa"
-              className="mt-2"
-            />
-          </label>
           <label className="block text-sm font-medium">
             Tipo de transporte
             <select

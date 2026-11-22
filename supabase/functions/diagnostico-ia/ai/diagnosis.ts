@@ -4,23 +4,11 @@
  */
 
 import { normalizar, recortar, texto } from "../shared/index.ts";
-import type {
-  DiagnosticoIA,
-  MatchingSeleccionado,
-  OrdenAnalisis,
-  Severidad,
-} from "../types.ts";
+import type { DiagnosticoIA, MatchingSeleccionado, OrdenAnalisis, Severidad } from "../types.ts";
 
-const SEVERIDADES = new Set<Severidad>([
-  "critica",
-  "alta",
-  "media",
-  "baja",
-]);
+const SEVERIDADES = new Set<Severidad>(["critica", "alta", "media", "baja"]);
 
-function construirJustificacionMatching(
-  matching: MatchingSeleccionado,
-): string {
+function construirJustificacionMatching(matching: MatchingSeleccionado): string {
   const recursos = [
     `taller ${matching.taller.nombre}`,
     matching.flete
@@ -30,9 +18,7 @@ function construirJustificacionMatching(
     matching.tecnico ? `tecnico ${matching.tecnico.nombre}` : null,
   ].filter(Boolean);
 
-  return `Se propone ${
-    recursos.join(", ")
-  } por compatibilidad tecnica, ruta y costo.`;
+  return `Se propone ${recursos.join(", ")} por compatibilidad tecnica, ruta y costo.`;
 }
 
 export function crearDiagnosticoFallback(
@@ -40,8 +26,7 @@ export function crearDiagnosticoFallback(
   matching: MatchingSeleccionado,
 ): DiagnosticoIA {
   const descripcion = normalizar(orden.descripcion_falla);
-  const esReductor = descripcion.includes("reductor") ||
-    descripcion.includes("eje");
+  const esReductor = descripcion.includes("reductor") || descripcion.includes("eje");
 
   const causaProbable = esReductor
     ? "Fractura por fatiga del eje o desalineacion del conjunto reductor; se requiere inspeccion dimensional y reemplazo de la pieza."
@@ -49,25 +34,21 @@ export function crearDiagnosticoFallback(
 
   const acciones = esReductor
     ? [
-      "Bloquear la linea y aislar el reductor para evitar danos mayores.",
-      "Medir el eje y verificar tolerancias contra plano o muestra fisica.",
-      "Confirmar bloque de acero y ruta de despacho hacia el taller.",
-      "Reservar tecnico para montaje y alineacion en planta.",
-    ]
+        "Bloquear la linea y aislar el reductor para evitar danos mayores.",
+        "Medir el eje y verificar tolerancias contra plano o muestra fisica.",
+        "Confirmar bloque de acero y ruta de despacho hacia el taller.",
+        "Reservar tecnico para montaje y alineacion en planta.",
+      ]
     : [
-      "Bloquear y aislar el equipo afectado para contener el riesgo.",
-      "Levantar mediciones y validar el alcance de la reparacion.",
-      "Confirmar disponibilidad de material y ruta hacia el taller.",
-      "Coordinar la intervencion tecnica en planta.",
-    ];
+        "Bloquear y aislar el equipo afectado para contener el riesgo.",
+        "Levantar mediciones y validar el alcance de la reparacion.",
+        "Confirmar disponibilidad de material y ruta hacia el taller.",
+        "Coordinar la intervencion tecnica en planta.",
+      ];
 
   return {
-    resumen: `Parada critica en ${orden.planta_nombre}: ${
-      recortar(orden.descripcion_falla, 180)
-    }`,
-    severidad: orden.costo_parada_hora_usd >= 1000 || esReductor
-      ? "critica"
-      : "alta",
+    resumen: `Parada critica en ${orden.planta_nombre}: ${recortar(orden.descripcion_falla, 180)}`,
+    severidad: orden.costo_parada_hora_usd >= 1000 || esReductor ? "critica" : "alta",
     causa_probable: causaProbable,
     acciones_inmediatas: acciones,
     requiere_cross_docking: matching.requiere_cross_docking,
@@ -83,19 +64,13 @@ export function crearDiagnosticoFallback(
   };
 }
 
-function normalizarSeveridad(
-  valor: unknown,
-  fallback: Severidad,
-): Severidad {
+function normalizarSeveridad(valor: unknown, fallback: Severidad): Severidad {
   if (typeof valor !== "string") return fallback;
   const normalizada = valor.toLowerCase() as Severidad;
   return SEVERIDADES.has(normalizada) ? normalizada : fallback;
 }
 
-function normalizarAcciones(
-  valor: unknown,
-  fallback: string[],
-): string[] {
+function normalizarAcciones(valor: unknown, fallback: string[]): string[] {
   if (!Array.isArray(valor)) return fallback;
 
   const acciones = valor
@@ -119,27 +94,18 @@ export function combinarDiagnostico(
   return {
     resumen: texto(datosIA.resumen, fallback.resumen),
     severidad: normalizarSeveridad(datosIA.severidad, fallback.severidad),
-    causa_probable: texto(
-      datosIA.causa_probable,
-      fallback.causa_probable,
-    ),
+    causa_probable: texto(datosIA.causa_probable, fallback.causa_probable),
     acciones_inmediatas: normalizarAcciones(
       datosIA.acciones_inmediatas,
       fallback.acciones_inmediatas,
     ),
     requiere_cross_docking: matching.requiere_cross_docking,
     requiere_tecnico_planta: matching.requiere_tecnico_planta,
-    justificacion_tecnica: texto(
-      datosIA.justificacion_tecnica,
-      fallback.justificacion_tecnica,
-    ),
+    justificacion_tecnica: texto(datosIA.justificacion_tecnica, fallback.justificacion_tecnica),
     taller_id: matching.taller.id,
     flete_id: matching.flete?.id ?? null,
     galpon_id: matching.galpon?.id ?? null,
     tecnico_id: matching.tecnico?.id ?? null,
-    justificacion_matching: texto(
-      datosIA.justificacion_matching,
-      fallback.justificacion_matching,
-    ),
+    justificacion_matching: texto(datosIA.justificacion_matching, fallback.justificacion_matching),
   };
 }

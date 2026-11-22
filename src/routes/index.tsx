@@ -1,3 +1,7 @@
+/**
+ * Portada (/). Presenta la plataforma, enlaza a cada tipo de cuenta (/acceso?rol=...)
+ * y muestra el mapa del corredor. No tiene panel propio.
+ */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Shell, Card, Kpi } from "@/components/av/ui";
 import { Button } from "@/components/ui/button";

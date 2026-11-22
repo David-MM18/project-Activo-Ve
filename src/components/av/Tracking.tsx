@@ -1,3 +1,8 @@
+/**
+ * Seguimiento de envíos (tabla envios + v_ordenes_operativas). Lista los envíos con
+ * filtro de estado y muestra el mapa de la ruta guardada. Para el transportista solo
+ * aparecen sus envíos. No muestra matrícula ni datos personales del transportista.
+ */
 import { useEffect, useState } from "react";
 import { LoaderCircle, RefreshCw, Truck } from "lucide-react";
 import { Card, Pills } from "@/components/av/ui";
@@ -19,10 +24,10 @@ type Filter = (typeof filters)[number];
 
 export function Tracking({
   role,
-  fleteId,
+  fleteIds,
 }: {
   role: "comprador" | "vendedor" | "transportista";
-  fleteId?: string;
+  fleteIds?: string[];
 }) {
   const [shipments, setShipments] = useState<ShipmentRow[]>([]);
   const [orders, setOrders] = useState<OrdenOperativa[]>([]);
@@ -58,7 +63,7 @@ export function Tracking({
   }, []);
 
   const filtered = shipments.filter((shipment) => {
-    if (fleteId && shipment.flete_id !== fleteId) return false;
+    if (fleteIds && (!shipment.flete_id || !fleteIds.includes(shipment.flete_id))) return false;
     if (filter === "Todos") return true;
     return filter === "En camino"
       ? shipment.estado === "en_camino"

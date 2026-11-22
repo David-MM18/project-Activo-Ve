@@ -36,8 +36,7 @@ export function calcularEconomia(
   const costoParadaCiclo = costoHora * ciclo;
 
   const costoLogistica = flete
-    ? numero(flete.tarifa_base_usd) +
-      numero(flete.tarifa_hora_usd) * (etaIda + etaRetorno)
+    ? numero(flete.tarifa_base_usd) + numero(flete.tarifa_hora_usd) * (etaIda + etaRetorno)
     : 0;
 
   const costoFabricacion = taller ? numero(taller.tarifa_estimada_usd) : 0;
@@ -53,9 +52,7 @@ export function calcularEconomia(
     costo_parada_ciclo_usd: redondear(costoParadaCiclo),
     costo_logistica_usd: redondear(costoLogistica),
     costo_fabricacion_usd: redondear(costoFabricacion),
-    impacto_neto_usd: redondear(
-      valorParada - costoParadaCiclo - costoLogistica - costoFabricacion,
-    ),
+    impacto_neto_usd: redondear(valorParada - costoParadaCiclo - costoLogistica - costoFabricacion),
     formula: FORMULA_ECONOMICA,
   };
 }

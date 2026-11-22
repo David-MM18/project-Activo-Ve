@@ -1,14 +1,24 @@
+/**
+ * Panel del taller (/vendedor). Solo para cuentas de tipo taller (RequiereSesion).
+ * El taller se identifica por talleres.perfil_id = UUID de la sesión.
+ *
+ * Pestañas: Solicitudes (chat y ofertas con precio, plazo y neto después de comisión),
+ * Inventario (productos del taller) y Envíos. Las solicitudes llegan en vivo por Realtime.
+ */
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Bell, LoaderCircle, RefreshCw, Send } from "lucide-react";
 import { Card, PageTitle, Pills, Shell } from "@/components/av/ui";
 import { ChatModal } from "@/components/av/ChatModal";
 import { Tracking } from "@/components/av/Tracking";
 import { Button } from "@/components/ui/button";
 import {
+  crearProductoInventario,
   fetchInventarioTaller,
+  UNIDADES_INVENTARIO,
   fetchSolicitudesCotizacion,
-  fetchTalleres,
+  fetchConfiguracionCobros,
+  fetchTallerDeSesion,
   isSupabaseConfigured,
   responderPresupuesto,
   type InventarioTallerRow,
@@ -18,6 +28,9 @@ import {
 import { formatMoney } from "@/lib/currency";
 import { cn } from "@/lib/utils";
 import { getSupabase } from "@/lib/supabase";
+import { RequiereSesion } from "@/components/av/Sesion";
+import { PerfilCuenta } from "@/components/av/PerfilCuenta";
+import { useSesion } from "@/lib/sesion";
 
 export const Route = createFileRoute("/vendedor")({
   head: () => ({
@@ -36,9 +49,19 @@ export const Route = createFileRoute("/vendedor")({
   component: Vendedor,
 });
 
-const tabs = ["Solicitudes", "Inventario", "Envíos"] as const;
-
+/** Vista del taller: solo para cuentas de tipo taller (vendedor). */
 function Vendedor() {
+  return (
+    <RequiereSesion rol="vendedor" titulo="Panel del taller">
+      <PanelVendedor />
+    </RequiereSesion>
+  );
+}
+
+const tabs = ["Solicitudes", "Inventario", "Envíos", "Mi perfil"] as const;
+
+function PanelVendedor() {
+  const { sesion } = useSesion();
   const [tab, setTab] = useState<(typeof tabs)[number]>("Solicitudes");
   const [talleres, setTalleres] = useState<TallerRow[]>([]);
   const [tallerId, setTallerId] = useState("");
@@ -51,13 +74,13 @@ function Vendedor() {
       setError("No hay conexión con la plataforma para cargar solicitudes e inventario.");
       return;
     }
-    fetchTalleres()
-      .then((rows) => {
+    if (!sesion) return;
+    fetchTallerDeSesion(sesion.perfilId)
+      .then((row) => {
         if (cancelled) return;
-        setTalleres(rows);
-        setTallerId((current) =>
-          rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? ""),
-        );
+        setTalleres(row ? [row] : []);
+        setTallerId(row?.id ?? "");
+        if (!row) setError("Tu cuenta no tiene una ficha de taller asociada.");
       })
       .catch((cause: unknown) => {
         if (!cancelled)
@@ -66,7 +89,7 @@ function Vendedor() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sesion?.perfilId]);
 
   const selected = talleres.find((item) => item.id === tallerId);
 
@@ -77,22 +100,6 @@ function Vendedor() {
         title="Panel del vendedor"
       />
 
-      <div className="mb-5 max-w-xl">
-        <label className="block text-sm font-medium">
-          Taller activo
-          <select
-            value={tallerId}
-            onChange={(event) => setTallerId(event.target.value)}
-            className="mt-2 w-full rounded-xl border border-input bg-card px-3 py-2.5"
-          >
-            {talleres.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.nombre}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
       <Pills options={tabs} value={tab} onChange={setTab} />
       {error && (
         <Card className="mb-4 border-amber/30">
@@ -113,6 +120,7 @@ function Vendedor() {
         <InventoryPanel key={`inventory-${tallerId}`} tallerId={tallerId} />
       )}
       {tab === "Envíos" && <Tracking role="vendedor" />}
+      {tab === "Mi perfil" && <PerfilCuenta />}
     </Shell>
   );
 }
@@ -131,7 +139,17 @@ function SolicitudesInbox({
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [price, setPrice] = useState("");
+  const [comision, setComision] = useState<number | null>(null);
+  useEffect(() => {
+    fetchConfiguracionCobros()
+      .then((config) => setComision(config["comision_proveedor_pct"] ?? null))
+      .catch(() => setComision(null));
+  }, []);
   const [hours, setHours] = useState("");
+  const [conInstalacion, setConInstalacion] = useState(false);
+  const [contratista, setContratista] = useState("");
+  const [especialidad, setEspecialidad] = useState("");
+  const [precioInstalacion, setPrecioInstalacion] = useState("");
 
   async function load() {
     setLoading(true);
@@ -172,12 +190,32 @@ function SolicitudesInbox({
       setError("Indica un precio y un plazo mayores que cero.");
       return;
     }
+    if (conInstalacion && (!contratista.trim() || Number(precioInstalacion) <= 0)) {
+      setError("Indica el contratista y el precio de la instalación.");
+      return;
+    }
     setBusyId(request.id);
     setError("");
     try {
-      await responderPresupuesto(request.id, Number(price), Number(hours), seller);
+      await responderPresupuesto(
+        request.id,
+        Number(price),
+        Number(hours),
+        seller,
+        conInstalacion
+          ? {
+              contratistaNombre: contratista.trim(),
+              contratistaEspecialidad: especialidad.trim(),
+              precioUsd: Number(precioInstalacion),
+            }
+          : null,
+      );
       setPrice("");
       setHours("");
+      setConInstalacion(false);
+      setContratista("");
+      setEspecialidad("");
+      setPrecioInstalacion("");
       await load();
       onRefresh();
     } catch (cause) {
@@ -279,6 +317,53 @@ function SolicitudesInbox({
                       className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
                     />
                   </label>
+                  <div className="space-y-3 sm:col-span-3">
+                    <label className="flex items-center gap-2 text-sm font-medium">
+                      <input
+                        type="checkbox"
+                        checked={conInstalacion}
+                        onChange={(event) => setConInstalacion(event.target.checked)}
+                      />
+                      Ofrecer instalación con un contratista
+                    </label>
+                    {conInstalacion && (
+                      <div className="grid gap-3 rounded-xl bg-muted p-4 sm:grid-cols-3">
+                        <label className="block text-sm">
+                          Contratista
+                          <input
+                            value={contratista}
+                            onChange={(e) => setContratista(e.target.value)}
+                            placeholder="Nombre de la empresa o técnico"
+                            className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
+                          />
+                        </label>
+                        <label className="block text-sm">
+                          Especialidad
+                          <input
+                            value={especialidad}
+                            onChange={(e) => setEspecialidad(e.target.value)}
+                            placeholder="Ej. montaje de reductores"
+                            className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
+                          />
+                        </label>
+                        <label className="block text-sm">
+                          Precio de instalación (USD)
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={precioInstalacion}
+                            onChange={(e) => setPrecioInstalacion(e.target.value)}
+                            className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
+                          />
+                        </label>
+                        <p className="text-xs text-muted-foreground sm:col-span-3">
+                          La planta decide si la incluye. La plataforma suma un recargo sobre la
+                          instalación, que paga la planta.
+                        </p>
+                      </div>
+                    )}
+                  </div>
                   <Button disabled={busyId === request.id} onClick={() => void sendQuote(request)}>
                     {busyId === request.id ? <LoaderCircle className="av-spin" /> : <Send />}
                     Enviar oferta
@@ -289,6 +374,24 @@ function SolicitudesInbox({
                 <p className="rounded-xl bg-muted p-3 text-sm">
                   Oferta enviada: <strong>{formatMoney(request.precio_ofertado_usd, "USD")}</strong>{" "}
                   · {request.plazo_ofertado_hrs} horas.
+                  {request.instalacion_ofrecida && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Instalación ofrecida con {request.contratista_nombre} (
+                      {request.contratista_especialidad || "sin especialidad indicada"}) por{" "}
+                      {formatMoney(request.precio_instalacion_usd ?? 0, "USD")}.
+                      {request.instalacion_solicitada
+                        ? " La planta la incluyó."
+                        : " Aún no la incluye la planta."}
+                    </span>
+                  )}
+                  {comision != null && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      Recibes{" "}
+                      {formatMoney(request.precio_ofertado_usd * (1 - comision / 100), "USD")}{" "}
+                      después de la comisión de la plataforma ({comision} %). La planta paga además
+                      el IVA.
+                    </span>
+                  )}
                 </p>
               )}
             </Card>
@@ -299,64 +402,229 @@ function SolicitudesInbox({
   );
 }
 
+/**
+ * Inventario del taller: lista los productos y permite agregar nuevos
+ * (nombre, categoría, unidad de medida, cantidad y precio). Escribe en inventario_talleres.
+ */
 function InventoryPanel({ tallerId }: { tallerId: string }) {
   const [items, setItems] = useState<InventarioTallerRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    producto: "",
+    categoria: "",
+    descripcion: "",
+    unidad: "piezas" as (typeof UNIDADES_INVENTARIO)[number],
+    cantidad: "",
+    precio: "",
+  });
+
+  async function load() {
+    setLoading(true);
+    try {
+      setItems(await fetchInventarioTaller(tallerId));
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cargar el inventario.");
+    } finally {
+      setLoading(false);
+    }
+  }
   useEffect(() => {
-    let cancelled = false;
-    fetchInventarioTaller(tallerId)
-      .then((rows) => {
-        if (!cancelled) setItems(rows);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled)
-          setError(cause instanceof Error ? cause.message : "No se pudo cargar el inventario.");
-      });
-    return () => {
-      cancelled = true;
-    };
+    void load();
   }, [tallerId]);
-  if (error)
-    return (
-      <Card>
-        <p role="alert" className="text-sm text-amber">
-          {error}
-        </p>
-      </Card>
-    );
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setSaved("");
+    const cantidad = Number(form.cantidad);
+    const precio = Number(form.precio);
+    if (!form.producto.trim()) return setError("Indica el nombre del producto.");
+    if (!Number.isFinite(cantidad) || cantidad < 0)
+      return setError("La cantidad debe ser cero o mayor.");
+    if (!Number.isFinite(precio) || precio < 0) return setError("El precio debe ser cero o mayor.");
+    setSaving(true);
+    try {
+      await crearProductoInventario({
+        tallerId,
+        producto: form.producto,
+        categoria: form.categoria,
+        descripcion: form.descripcion,
+        unidad: form.unidad,
+        cantidad,
+        precioUsd: precio,
+      });
+      setSaved(`"${form.producto.trim()}" se agregó al inventario.`);
+      setForm({
+        producto: "",
+        categoria: "",
+        descripcion: "",
+        unidad: form.unidad,
+        cantidad: "",
+        precio: "",
+      });
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo guardar el producto.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const field = "mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm";
+
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {items.map((item) => (
-        <Card key={item.id}>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <h3 className="font-semibold">{item.producto}</h3>
-            <span
-              className={cn(
-                "rounded-full px-3 py-1 text-xs font-semibold",
-                item.disponible && item.cantidad > 0
-                  ? "bg-primary/15 text-primary"
-                  : "bg-muted text-muted-foreground",
-              )}
-            >
-              {item.cantidad > 0 ? "Disponible" : "Agotado"}
-            </span>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+      <Card>
+        <h2 className="font-display text-lg font-bold">Agregar producto</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Las plantas encuentran tus productos por nombre, categoría y descripción.
+        </p>
+        <form className="mt-4 space-y-4" onSubmit={(event) => void add(event)}>
+          <label className="block text-sm font-medium">
+            Nombre del producto
+            <input
+              required
+              value={form.producto}
+              onChange={(e) => setForm({ ...form, producto: e.target.value })}
+              placeholder="Ej. Eje sinfín para reductor"
+              className={field}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Categoría
+            <input
+              value={form.categoria}
+              onChange={(e) => setForm({ ...form, categoria: e.target.value })}
+              placeholder="Ej. Transmisión, rodamientos, aceros"
+              className={field}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Descripción
+            <textarea
+              value={form.descripcion}
+              onChange={(e) => setForm({ ...form, descripcion: e.target.value })}
+              rows={3}
+              placeholder="Material, medidas, estado"
+              className={field}
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-sm font-medium">
+              Unidad
+              <select
+                value={form.unidad}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    unidad: e.target.value as (typeof UNIDADES_INVENTARIO)[number],
+                  })
+                }
+                className={field}
+              >
+                {UNIDADES_INVENTARIO.map((unidad) => (
+                  <option key={unidad} value={unidad}>
+                    {unidad}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm font-medium">
+              Cantidad
+              <input
+                type="number"
+                min="0"
+                step="1"
+                required
+                value={form.cantidad}
+                onChange={(e) => setForm({ ...form, cantidad: e.target.value })}
+                className={field}
+              />
+            </label>
           </div>
-          <p className="mt-2 text-sm text-muted-foreground">{item.descripcion}</p>
-          <div className="mt-4 flex justify-between border-t border-border pt-3 text-sm">
-            <span>
-              {item.cantidad} {item.unidad}
-            </span>
-            <strong>{formatMoney(item.precio_usd, "USD")}</strong>
+          <label className="block text-sm font-medium">
+            Precio por unidad (USD)
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              required
+              value={form.precio}
+              onChange={(e) => setForm({ ...form, precio: e.target.value })}
+              className={field}
+            />
+          </label>
+          {error && (
+            <p role="alert" className="text-sm text-amber">
+              {error}
+            </p>
+          )}
+          {saved && (
+            <p role="status" className="text-sm text-mint">
+              {saved}
+            </p>
+          )}
+          <Button type="submit" className="w-full rounded-full" disabled={saving}>
+            {saving && <LoaderCircle className="av-spin" />}
+            Guardar producto
+          </Button>
+        </form>
+      </Card>
+
+      <section className="min-w-0 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-lg font-bold">Inventario ({items.length})</h2>
+          <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            <RefreshCw />
+            Actualizar
+          </Button>
+        </div>
+        {loading ? (
+          <Card className="text-sm text-muted-foreground">Cargando inventario…</Card>
+        ) : items.length === 0 ? (
+          <Card className="text-sm text-muted-foreground">
+            Aún no tienes productos. Agrega el primero con el formulario.
+          </Card>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {items.map((item) => (
+              <Card key={item.id}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground">{item.categoria}</p>
+                    <h3 className="font-semibold">{item.producto}</h3>
+                  </div>
+                  <span
+                    className={cn(
+                      "rounded-full px-3 py-1 text-xs font-semibold",
+                      item.disponible && item.cantidad > 0
+                        ? "bg-primary/15 text-primary"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {item.cantidad > 0 ? "Disponible" : "Agotado"}
+                  </span>
+                </div>
+                {item.descripcion && (
+                  <p className="mt-2 text-sm text-muted-foreground">{item.descripcion}</p>
+                )}
+                <div className="mt-4 flex justify-between border-t border-border pt-3 text-sm">
+                  <span>
+                    {item.cantidad} {item.unidad}
+                  </span>
+                  <strong>
+                    {formatMoney(item.precio_usd, "USD")} / {item.unidad.replace(/s$/, "")}
+                  </strong>
+                </div>
+              </Card>
+            ))}
           </div>
-        </Card>
-      ))}
-      {items.length === 0 && (
-        <Card className="md:col-span-2">
-          <p className="text-sm text-muted-foreground">
-            Este taller todavía no tiene productos cargados.
-          </p>
-        </Card>
-      )}
+        )}
+      </section>
     </div>
   );
 }

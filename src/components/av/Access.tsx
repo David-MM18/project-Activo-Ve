@@ -1,3 +1,15 @@
+/**
+ * Pantalla de acceso y registro (rutas /acceso y /registro).
+ *
+ * - Modo "login": correo y contraseña -> RPC iniciar_sesion. Al entrar guarda la sesión
+ *   (lib/sesion.ts) y lleva al panel del tipo de cuenta (PANEL_ROL).
+ * - Modo "register": pasos según el tipo de cuenta:
+ *     planta (comprador): datos de empresa, ubicaciones con mapa.
+ *     taller (vendedor): datos de empresa + procesos, materiales, tiempo y tarifa.
+ *     transportista (conductor): identidad, vehículo (capacidad de carga), base en el mapa.
+ *   Al final -> RPC registrar_perfil (la contraseña se cifra en la base) y entra al panel.
+ * El tipo inicial se toma de la URL: /acceso?rol=comprador | vendedor | conductor.
+ */
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent, type InputHTMLAttributes } from "react";
 import {
@@ -48,6 +60,10 @@ type Details = {
   restrictions: string;
   zone: string;
   basePoint: { lat: number; lng: number } | null;
+  procesos: string;
+  materiales: string;
+  tiempoHoras: string;
+  tarifaEstimada: string;
 };
 
 const initialDetails: Details = {
@@ -69,6 +85,10 @@ const initialDetails: Details = {
   restrictions: "",
   zone: "",
   basePoint: null,
+  procesos: "",
+  materiales: "",
+  tiempoHoras: "",
+  tarifaEstimada: "",
 };
 
 /** Rol inicial según el enlace de la portada (?rol=comprador | vendedor | conductor). */
@@ -195,6 +215,10 @@ export function Access({ mode }: { mode: "login" | "register" }) {
               zona: details.zone,
             }
           : {
+              procesos: details.procesos,
+              materiales: details.materiales,
+              tiempo_fabricacion_hrs: details.tiempoHoras,
+              tarifa_estimada_usd: details.tarifaEstimada,
               sitios: sites.map((site) => ({
                 nombre: site.name,
                 uso: site.use,
@@ -421,6 +445,35 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                           hint="Mínimo 8 caracteres. Se guarda cifrada."
                         />
                       </div>
+                    </div>
+                  )}
+
+                  {step === 0 && role === "vendedor" && (
+                    <div className="grid gap-5 sm:grid-cols-2">
+                      <TextField
+                        label="Procesos que realizas"
+                        value={details.procesos}
+                        onChange={(v) => setField("procesos", v)}
+                        placeholder="torno, fresado, soldadura"
+                      />
+                      <TextField
+                        label="Materiales que manejas"
+                        value={details.materiales}
+                        onChange={(v) => setField("materiales", v)}
+                        placeholder="acero 4140, bronce"
+                      />
+                      <TextField
+                        label="Tiempo típico de fabricación (horas)"
+                        type="number"
+                        value={details.tiempoHoras}
+                        onChange={(v) => setField("tiempoHoras", v)}
+                      />
+                      <TextField
+                        label="Tarifa estimada (USD)"
+                        type="number"
+                        value={details.tarifaEstimada}
+                        onChange={(v) => setField("tarifaEstimada", v)}
+                      />
                     </div>
                   )}
 

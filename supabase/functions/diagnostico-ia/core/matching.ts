@@ -7,12 +7,7 @@
  *     invalidos.
  */
 
-import {
-  contieneRaiz,
-  detectarCrossDocking,
-  normalizar,
-  numero,
-} from "../shared/index.ts";
+import { contieneRaiz, detectarCrossDocking, normalizar, numero } from "../shared/index.ts";
 import type {
   Candidatos,
   CandidatosRankeados,
@@ -29,10 +24,7 @@ import type {
 
 type ConId = { id: string };
 
-export function ordenarPorPuntaje<T>(
-  items: T[],
-  puntaje: (item: T) => number,
-): T[] {
+export function ordenarPorPuntaje<T>(items: T[], puntaje: (item: T) => number): T[] {
   return [...items].sort((a, b) => puntaje(b) - puntaje(a));
 }
 
@@ -67,7 +59,8 @@ export function puntuarFlete(flete: Flete, textoOrden: string): number {
   const ruta = normalizar(flete.ruta_corredor);
   let score = 0;
 
-  const vaDeCaracasAValencia = textoOrden.includes("caracas") &&
+  const vaDeCaracasAValencia =
+    textoOrden.includes("caracas") &&
     textoOrden.includes("valencia") &&
     ruta.includes("caracas") &&
     ruta.includes("valencia") &&
@@ -93,8 +86,7 @@ export function puntuarFlete(flete: Flete, textoOrden: string): number {
     score += Math.max(0, (regular - retorno) / regular) * 30;
   }
 
-  const cicloLogistico = numero(flete.eta_horas) +
-    numero(flete.eta_retorno_horas);
+  const cicloLogistico = numero(flete.eta_horas) + numero(flete.eta_retorno_horas);
   score += Math.max(0, 12 - cicloLogistico * 2);
 
   const capacidad = normalizar(flete.tipo_unidad);
@@ -145,21 +137,13 @@ function rankingInicial(
   crossDockingHeuristico: boolean,
 ): CandidatosRankeados {
   return {
-    talleres: ordenarPorPuntaje(
-      candidatos.talleres,
-      (taller) => puntuarTaller(taller, textoOrden),
+    talleres: ordenarPorPuntaje(candidatos.talleres, (taller) => puntuarTaller(taller, textoOrden)),
+    fletes: ordenarPorPuntaje(candidatos.fletes, (flete) => puntuarFlete(flete, textoOrden)),
+    galpones: ordenarPorPuntaje(candidatos.galpones, (galpon) =>
+      puntuarGalpon(galpon, crossDockingHeuristico),
     ),
-    fletes: ordenarPorPuntaje(
-      candidatos.fletes,
-      (flete) => puntuarFlete(flete, textoOrden),
-    ),
-    galpones: ordenarPorPuntaje(
-      candidatos.galpones,
-      (galpon) => puntuarGalpon(galpon, crossDockingHeuristico),
-    ),
-    tecnicos: ordenarPorPuntaje(
-      candidatos.tecnicos,
-      (tecnico) => puntuarTecnico(tecnico, textoOrden),
+    tecnicos: ordenarPorPuntaje(candidatos.tecnicos, (tecnico) =>
+      puntuarTecnico(tecnico, textoOrden),
     ),
   };
 }
@@ -170,16 +154,12 @@ export function construirContextoMatching(
 ): ContextoMatching {
   const textoNormalizado = normalizar(textoOrden);
   const crossDockingHeuristico = detectarCrossDocking(textoNormalizado);
-  const ranking = rankingInicial(
-    candidatos,
-    textoNormalizado,
-    crossDockingHeuristico,
-  );
+  const ranking = rankingInicial(candidatos, textoNormalizado, crossDockingHeuristico);
 
   const sugerencia: SugerenciaMatching = {
     taller_id: ranking.talleres[0]?.id ?? null,
     flete_id: ranking.fletes[0]?.id ?? null,
-    galpon_id: crossDockingHeuristico ? ranking.galpones[0]?.id ?? null : null,
+    galpon_id: crossDockingHeuristico ? (ranking.galpones[0]?.id ?? null) : null,
     tecnico_id: ranking.tecnicos[0]?.id ?? null,
   };
 
@@ -196,9 +176,7 @@ function preferenciaId(valor: unknown): string | null | undefined {
   return valor.trim() || null;
 }
 
-export function preferenciasDesdeIA(
-  datos: Record<string, unknown> | null,
-): PreferenciasIA {
+export function preferenciasDesdeIA(datos: Record<string, unknown> | null): PreferenciasIA {
   if (!datos) return {};
 
   return {
@@ -206,27 +184,21 @@ export function preferenciasDesdeIA(
     fleteId: preferenciaId(datos.flete_id),
     galponId: preferenciaId(datos.galpon_id),
     tecnicoId: preferenciaId(datos.tecnico_id),
-    requiereCrossDocking: typeof datos.requiere_cross_docking === "boolean"
-      ? datos.requiere_cross_docking
-      : undefined,
-    requiereTecnicoPlanta: typeof datos.requiere_tecnico_planta === "boolean"
-      ? datos.requiere_tecnico_planta
-      : undefined,
+    requiereCrossDocking:
+      typeof datos.requiere_cross_docking === "boolean" ? datos.requiere_cross_docking : undefined,
+    requiereTecnicoPlanta:
+      typeof datos.requiere_tecnico_planta === "boolean"
+        ? datos.requiere_tecnico_planta
+        : undefined,
   };
 }
 
-function buscarPorId<T extends ConId>(
-  items: T[],
-  id: string | null | undefined,
-): T | null {
+function buscarPorId<T extends ConId>(items: T[], id: string | null | undefined): T | null {
   if (!id) return null;
   return items.find((item) => item.id === id) ?? null;
 }
 
-function elegirConFallback<T extends ConId>(
-  items: T[],
-  id: string | null | undefined,
-): T | null {
+function elegirConFallback<T extends ConId>(items: T[], id: string | null | undefined): T | null {
   return buscarPorId(items, id) ?? items[0] ?? null;
 }
 
@@ -234,24 +206,17 @@ export function resolverMatching(
   contexto: ContextoMatching,
   preferencias: PreferenciasIA,
 ): MatchingSeleccionado | null {
-  const taller = elegirConFallback(
-    contexto.ranking.talleres,
-    preferencias.tallerId,
-  );
+  const taller = elegirConFallback(contexto.ranking.talleres, preferencias.tallerId);
 
   if (!taller) return null;
 
-  const flete = elegirConFallback(
-    contexto.ranking.fletes,
-    preferencias.fleteId,
-  );
+  const flete = elegirConFallback(contexto.ranking.fletes, preferencias.fleteId);
 
-  const crossDockingSolicitado = preferencias.requiereCrossDocking ??
-    contexto.crossDockingHeuristico;
+  const crossDockingSolicitado =
+    preferencias.requiereCrossDocking ?? contexto.crossDockingHeuristico;
 
-  const galponesCrossDocking = ordenarPorPuntaje(
-    contexto.candidatos.galpones,
-    (galpon) => puntuarGalpon(galpon, true),
+  const galponesCrossDocking = ordenarPorPuntaje(contexto.candidatos.galpones, (galpon) =>
+    puntuarGalpon(galpon, true),
   );
 
   const galpon = crossDockingSolicitado
@@ -273,9 +238,7 @@ export function resolverMatching(
   };
 }
 
-export function matchingARespuesta(
-  matching: MatchingSeleccionado,
-): MatchingRespuesta {
+export function matchingARespuesta(matching: MatchingSeleccionado): MatchingRespuesta {
   return {
     taller: {
       id: matching.taller.id,
@@ -286,33 +249,33 @@ export function matchingARespuesta(
     },
     flete: matching.flete
       ? {
-        id: matching.flete.id,
-        codigo_unidad: matching.flete.codigo_unidad,
-        empresa_transporte: matching.flete.empresa_transporte,
-        ruta_corredor: matching.flete.ruta_corredor,
-        tarifa_regular_usd: matching.flete.tarifa_regular_usd,
-        tarifa_retorno_usd: matching.flete.tarifa_retorno_usd,
-        tarifa_base_usd: matching.flete.tarifa_base_usd,
-        tarifa_hora_usd: matching.flete.tarifa_hora_usd,
-        eta_horas: matching.flete.eta_horas,
-        eta_retorno_horas: matching.flete.eta_retorno_horas,
-      }
+          id: matching.flete.id,
+          codigo_unidad: matching.flete.codigo_unidad,
+          empresa_transporte: matching.flete.empresa_transporte,
+          ruta_corredor: matching.flete.ruta_corredor,
+          tarifa_regular_usd: matching.flete.tarifa_regular_usd,
+          tarifa_retorno_usd: matching.flete.tarifa_retorno_usd,
+          tarifa_base_usd: matching.flete.tarifa_base_usd,
+          tarifa_hora_usd: matching.flete.tarifa_hora_usd,
+          eta_horas: matching.flete.eta_horas,
+          eta_retorno_horas: matching.flete.eta_retorno_horas,
+        }
       : null,
     galpon: matching.galpon
       ? {
-        id: matching.galpon.id,
-        nombre: matching.galpon.nombre,
-        funcion: matching.galpon.funcion,
-        sector_valencia: matching.galpon.sector_valencia,
-      }
+          id: matching.galpon.id,
+          nombre: matching.galpon.nombre,
+          funcion: matching.galpon.funcion,
+          sector_valencia: matching.galpon.sector_valencia,
+        }
       : null,
     tecnico: matching.tecnico
       ? {
-        id: matching.tecnico.id,
-        nombre: matching.tecnico.nombre,
-        especialidad: matching.tecnico.especialidad,
-        certificacion: matching.tecnico.certificacion,
-      }
+          id: matching.tecnico.id,
+          nombre: matching.tecnico.nombre,
+          especialidad: matching.tecnico.especialidad,
+          certificacion: matching.tecnico.certificacion,
+        }
       : null,
   };
 }

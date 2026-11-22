@@ -83,9 +83,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "activo-ve" },
-      { name: "description", content: "Plataforma B2B industrial y logística del corredor Puerto Cabello – Valencia – Caracas." },
+      {
+        name: "description",
+        content:
+          "Plataforma B2B industrial y logística del corredor Puerto Cabello – Valencia – Caracas.",
+      },
       { property: "og:title", content: "activo-ve" },
-      { property: "og:description", content: "Plataforma B2B industrial y logística del corredor Puerto Cabello – Valencia – Caracas." },
+      {
+        property: "og:description",
+        content:
+          "Plataforma B2B industrial y logística del corredor Puerto Cabello – Valencia – Caracas.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -95,7 +103,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap",
+      },
+      { rel: "icon", href: "/logo.svg", type: "image/svg+xml" },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),
@@ -125,7 +137,9 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <DeliverySession><Outlet /></DeliverySession>
+      <DeliverySession>
+        <Outlet />
+      </DeliverySession>
     </QueryClientProvider>
   );
 }

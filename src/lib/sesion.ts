@@ -1,3 +1,11 @@
+/**
+ * Sesión del usuario en el navegador.
+ *
+ * Guarda { perfilId, rol, nombre, correo } en localStorage tras iniciar sesión o registrarse.
+ * El perfilId es el UUID de la tabla `perfiles` de la base. Las vistas usan `useSesion()`
+ * para saber si mostrar el panel o pedir inicio de sesión (ver components/av/Sesion.tsx).
+ * Limitación del prototipo: no hay tokens firmados; la seguridad real llega con Supabase Auth.
+ */
 import { useEffect, useState } from "react";
 
 export type RolCuenta = "comprador" | "vendedor" | "transportista";
