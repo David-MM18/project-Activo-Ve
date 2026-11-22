@@ -35,6 +35,7 @@ import {
   type Site,
 } from "@/lib/registration";
 import { LocationPicker } from "@/components/av/LocationPicker";
+import { reverseGeocode } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 import { iniciarSesionCuenta, registrarCuenta } from "@/lib/api";
 import { guardarSesion, PANEL_ROL, type RolCuenta } from "@/lib/sesion";
@@ -660,7 +661,19 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                           <LocationPicker
                             key={current.id}
                             point={current.point}
-                            onChange={(point) => patchSite({ point })}
+                            onChange={(point) => {
+                              patchSite({ point });
+                              // La dirección se llena sola con el punto del mapa (Nominatim).
+                              const siteId = current.id;
+                              reverseGeocode(point).then((text) => {
+                                if (!text) return;
+                                setSites((old) =>
+                                  old.map((site) =>
+                                    site.id === siteId ? { ...site, address: text } : site,
+                                  ),
+                                );
+                              });
+                            }}
                           />
                           <TextField
                             label="Dirección completa del punto"
@@ -793,6 +806,8 @@ function TelefonoField({
 }) {
   const base = valor.startsWith("+58") ? valor.slice(3) : valor;
   const digitos = base.replace(/\D/g, "").slice(0, 10);
+  // Sin el 0 inicial de la operadora: 0412… se escribe como 412…
+  const limpiar = (texto: string) => texto.replace(/\D/g, "").replace(/^0/, "").slice(0, 10);
   return (
     <label className="block min-w-0 text-sm">
       {label}
@@ -804,7 +819,7 @@ function TelefonoField({
           inputMode="numeric"
           value={digitos}
           placeholder="4120000000"
-          onChange={(e) => onChange(`+58${e.target.value.replace(/\D/g, "").slice(0, 10)}`)}
+          onChange={(e) => onChange(`+58${limpiar(e.target.value)}`)}
           className="min-w-0 flex-1 rounded-lg border border-input bg-card px-3 py-3 outline-none focus:ring-2 focus:ring-ring"
         />
       </div>
