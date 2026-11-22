@@ -36,7 +36,7 @@ import {
 } from "@/lib/registration";
 import { LocationPicker } from "@/components/av/LocationPicker";
 import { reverseGeocode } from "@/lib/routing";
-import { CUENTAS_DEMO, type RolDemo } from "@/lib/demo-accounts";
+import { CUENTAS_DEMO } from "@/lib/demo-accounts";
 import { cn } from "@/lib/utils";
 import { iniciarSesionCuenta, registrarCuenta } from "@/lib/api";
 import { guardarSesion, PANEL_ROL, type RolCuenta } from "@/lib/sesion";
@@ -118,7 +118,7 @@ export function Access({ mode }: { mode: "login" | "register" }) {
   const [visible, setVisible] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  // Al abrir /acceso?rol=... se elige ese tipo y se escribe su cuenta demo; solo falta pulsar "Entrar".
+  // Al abrir /acceso?rol=... se elige ese tipo y se escribe su cuenta demo; al cambiar de tipo se cambia el correo.
   useEffect(() => {
     const inicial = rolDesdeEnlace();
     setRole(inicial);
@@ -160,23 +160,6 @@ export function Access({ mode }: { mode: "login" | "register" }) {
     try {
       const cuenta = await iniciarSesionCuenta(loginEmail, loginPassword);
       entrar(cuenta.rol, cuenta.perfil_id, cuenta.nombre, cuenta.correo);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo iniciar sesión.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // Acceso rápido con una cuenta demo (ver lib/demo-accounts.ts).
-  async function entrarComoDemo(rol: RolDemo) {
-    const cuenta = CUENTAS_DEMO[rol];
-    setLoginEmail(cuenta.correo);
-    setLoginPassword(cuenta.password);
-    setError("");
-    setBusy(true);
-    try {
-      const entrada = await iniciarSesionCuenta(cuenta.correo, cuenta.password);
-      entrar(entrada.rol, entrada.perfil_id, entrada.nombre, entrada.correo);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo iniciar sesión.");
     } finally {
@@ -292,6 +275,11 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                 setRole(item.id);
                 setStep(0);
                 setError("");
+                // En el login, cada tipo de cuenta trae su correo y contraseña predeterminados.
+                if (mode === "login") {
+                  setLoginEmail(CUENTAS_DEMO[item.id].correo);
+                  setLoginPassword(CUENTAS_DEMO[item.id].password);
+                }
               }}
             >
               <Icon className="h-5 w-5 shrink-0" />
@@ -362,25 +350,6 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                   Entrar
                   <ArrowRight />
                 </Button>
-                <div className="space-y-2 rounded-xl border border-dashed border-border p-4">
-                  <p className="text-xs uppercase tracking-[0.15em] text-muted-foreground">
-                    Acceso rápido de demostración
-                  </p>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    {(Object.keys(CUENTAS_DEMO) as RolDemo[]).map((rol) => (
-                      <Button
-                        key={rol}
-                        type="button"
-                        variant="outline"
-                        className="rounded-full"
-                        disabled={busy}
-                        onClick={() => void entrarComoDemo(rol)}
-                      >
-                        {CUENTAS_DEMO[rol].etiqueta}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
                 <p className="text-sm text-muted-foreground">
                   ¿Aún no tienes cuenta?{" "}
                   <Link to="/registro" className="text-primary">

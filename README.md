@@ -66,7 +66,7 @@ objeto completo en vez de sus campos) y 6 de `react-refresh/only-export-componen
 | `src/lib/sesion.ts` | Sesión en el navegador (`perfilId`, `rol`) y `useSesion()`. |
 | `src/lib/routing.ts` | Rutas con OSRM (dos servidores, con reintento), dirección con Nominatim y `mismoPunto`. |
 | `src/lib/registration.ts` | Reglas de validación del registro, RIF/cédula y tipos de cuenta. |
-| `src/lib/demo-accounts.ts` | Las tres cuentas de demostración y su acceso rápido en `/acceso`. |
+| `src/lib/demo-accounts.ts` | Las tres cuentas de demostración: correo y contraseña que trae cada tipo en `/acceso`. |
 | `src/lib/data.ts` | Datos de demostración heredados (rutas de muestra, prioridades) y el tipo `Provider`. |
 | `src/lib/currency.ts`, `utils.ts` | Formato de dinero y clases de estilo. |
 | `src/lib/error-*.ts`, `lovable-error-reporting.ts` | Captura de errores de la plantilla de la que viene el proyecto. |
@@ -202,8 +202,8 @@ supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
 
 Las tres cuentas tienen correos distintos y datos propios (RIF o cédula, empresa, vehículo).
 
-En `/acceso`, el correo y la contraseña de la cuenta del tipo elegido ya vienen escritos, y hay tres
-botones de **acceso rápido** (`src/lib/demo-accounts.ts`). Son solo para la demostración.
+En `/acceso`, cada tipo de cuenta (Comprador, Vendedor, Conductor) trae escrito su correo y su
+contraseña (`src/lib/demo-accounts.ts`). Al cambiar de tipo, el correo cambia con él. Son solo para la demostración.
 
 ---
 
@@ -256,5 +256,5 @@ supabase secrets set GEMINI_API_KEY=... --yes
 - **Contratista.** Se registra como texto dentro de la oferta; no tiene cuenta propia.
 - **Calidad de Gemini.** Falta medir la búsqueda con más casos reales.
 - **Advertencias de lint.** Las 10 de dependencias de efectos se pueden resolver una por una.
-- **Accesos de demostración en la pantalla de acceso.** Quitar `src/lib/demo-accounts.ts` y los
-  botones "Acceso rápido" antes de usar cuentas reales.
+- **Accesos de demostración en la pantalla de acceso.** Quitar `src/lib/demo-accounts.ts` (y la
+  precarga de correo y contraseña en `Access.tsx`) antes de usar cuentas reales.

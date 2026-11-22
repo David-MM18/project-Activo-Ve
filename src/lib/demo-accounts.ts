@@ -1,7 +1,7 @@
 /**
- * Cuentas de demostración que la pantalla de acceso deja preparadas (una por tipo de usuario).
- * Se crean con supabase/scripts/datos_simulados.sql. Son solo para la demo: quitar este archivo
- * y los botones de acceso rápido antes de usar la plataforma con cuentas reales.
+ * Cuentas de demostración: en la pantalla de acceso, cada tipo de cuenta trae su correo y
+ * contraseña escritos. Se crean con supabase/scripts/datos_simulados.sql. Son solo para la demo:
+ * quitar este archivo antes de usar la plataforma con cuentas reales.
  */
 export type CuentaDemo = { correo: string; password: string; etiqueta: string };
 
