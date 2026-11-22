@@ -185,8 +185,8 @@ carga máxima y zona para el transportista.
 
 ## Datos de demostración
 
-Hay **tres cuentas**, una por tipo de usuario. Cargan con inventario, una ruta de transporte y una
-solicitud de ejemplo (idempotente, se puede repetir):
+Hay **tres cuentas**, una por tipo de usuario. Cargan con inventario, una ruta de transporte y tres solicitudes que se relacionan
+entre sí (idempotente, se puede repetir):
 
 ```sh
 supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
@@ -196,9 +196,11 @@ supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
 
 | Vista | Correo | Qué encuentras |
 |---|---|---|
-| Comprador (planta) | `planta1@demo.com` | Alimentos del Centro. Una solicitud esperando respuesta del taller. |
-| Vendedor (taller) | `taller1@demo.com` | Metalmecánica Castillito. Inventario y la solicitud por responder. |
-| Transportista | `transporte1@demo.com` | Juan Pérez (Caracas). Ruta publicada. |
+| Comprador (planta) | `planta1@demo.com` | Alimentos del Centro. Pide un eje a taller1 (esperando respuesta). Compró acero a taller1: pagado y **en camino** con transporte1 (escaneo del QR). Tiene un presupuesto con instalación que decide si incluir. |
+| Vendedor (taller) | `taller1@demo.com` | Metalmecánica Castillito. Responde la solicitud del eje, vio aceptada la del acero (envío asignado) y tiene el presupuesto de engranes con instalación enviado. |
+| Transportista | `transporte1@demo.com` | Juan Pérez. Ruta publicada y el envío en camino de la planta. Genera el QR de entrega. |
+
+Las tres cuentas tienen correos distintos y datos propios (RIF o cédula, empresa, vehículo).
 
 En `/acceso`, el correo y la contraseña de la cuenta del tipo elegido ya vienen escritos, y hay tres
 botones de **acceso rápido** (`src/lib/demo-accounts.ts`). Son solo para la demostración.
