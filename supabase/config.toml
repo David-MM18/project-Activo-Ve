@@ -1,0 +1,7 @@
+# Configuración del proyecto para Supabase CLI.
+project_id = "sfxbyelzxuioadjfylvl"
+
+# Edge Function de diagnóstico (Deno, multimódulo).
+[functions.diagnostico-ia]
+# Hackathon: sin verificación JWT (equivale a `--no-verify-jwt`).
+verify_jwt = false
