@@ -16,12 +16,10 @@ import { useEffect, useState } from "react";
 import { ArrowRight, LoaderCircle, MapPin, PackageSearch, RefreshCw } from "lucide-react";
 import { ActionZone, Card, Kpi, PageTitle, Pills, Shell } from "@/components/av/ui";
 import { ChatModal } from "@/components/av/ChatModal";
-import { DeliveryConfirmation } from "@/components/av/DeliveryConfirmation";
 import { LocationPicker } from "@/components/av/LocationPicker";
 import { ProviderResults, type QuoteRequestCreated } from "@/components/av/ProviderResults";
 import { Tracking } from "@/components/av/Tracking";
 import { Button } from "@/components/ui/button";
-import { useDeliverySession } from "@/components/av/DeliverySession";
 import {
   aceptarPresupuestoYCrearEnvio,
   buscarProveedoresIA,
@@ -92,7 +90,6 @@ function Planta() {
 }
 
 function PanelPlanta() {
-  const { journey } = useDeliverySession();
   const { sesion } = useSesion();
   const [tab, setTab] = useState<PlantTab>("Órdenes");
   const [orders, setOrders] = useState<OrdenOperativa[]>([]);
@@ -208,26 +205,7 @@ function PanelPlanta() {
         </section>
       )}
       {tab === "Solicitudes" && <SolicitudesPlanta onShipmentCreated={() => refreshOrders()} />}
-      {tab === "Seguimiento" && (
-        <div className="space-y-6">
-          <section>
-            <h2 className="mb-3 font-display text-xl font-bold">Confirmación de entrega</h2>
-            {journey.active ? (
-              <div className="max-w-lg space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  {journey.active.id} · {journey.active.from} → {journey.active.to}
-                </p>
-                <DeliveryConfirmation route={journey.active} role="comprador" canComplete />
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                La confirmación QR de demo está disponible cuando un conductor inicia una entrega.
-              </p>
-            )}
-          </section>
-          <Tracking role="comprador" />
-        </div>
-      )}
+      {tab === "Seguimiento" && <Tracking role="comprador" />}
     </Shell>
   );
 }

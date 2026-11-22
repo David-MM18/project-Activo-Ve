@@ -1,12 +1,14 @@
 /**
  * Seguimiento de envíos (tabla envios + v_ordenes_operativas). Lista los envíos con
  * filtro de estado y muestra el mapa de la ruta guardada. Para el transportista solo
- * aparecen sus envíos. No muestra matrícula ni datos personales del transportista.
+ * aparecen sus envíos. La planta ve al transportista asignado (sin capacidad) y confirma la
+ * entrega escaneando el QR; el transportista muestra el QR de entrega (EntregaQr.tsx).
  */
 import { useEffect, useState } from "react";
 import { LoaderCircle, RefreshCw, Truck } from "lucide-react";
 import { Card, Pills } from "@/components/av/ui";
 import { ShipmentMap } from "@/components/av/ShipmentMap";
+import { DatosTransportista, EscanerEntrega, QrEntregaConductor } from "@/components/av/EntregaQr";
 import { Button } from "@/components/ui/button";
 import {
   fetchEnvios,
@@ -184,6 +186,20 @@ export function Tracking({
                   </div>
                 </div>
               </Card>
+              {role === "comprador" && selected.flete_id && (
+                <DatosTransportista envioId={selected.id} />
+              )}
+              {role === "comprador" && selected.estado === "en_camino" && (
+                <EscanerEntrega envio={selected} onEntregado={() => void load()} />
+              )}
+              {role === "comprador" && selected.estado === "entregado" && selected.entregado_en && (
+                <Card className="text-sm">
+                  Entrega confirmada el {new Date(selected.entregado_en).toLocaleString("es-VE")}.
+                </Card>
+              )}
+              {role === "transportista" && selected.estado === "en_camino" && selected.flete_id && (
+                <QrEntregaConductor envio={selected} fleteId={selected.flete_id} />
+              )}
               <Card className="space-y-3">
                 <div>
                   <h4 className="font-semibold">Ruta del envío</h4>

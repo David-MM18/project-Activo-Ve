@@ -192,6 +192,7 @@ export interface ShipmentRow {
   posicion_latitud: number | null;
   posicion_longitud: number | null;
   simulacion_inicio: string | null;
+  entregado_en: string | null;
   created_at: string;
 }
 
@@ -746,6 +747,52 @@ export async function fetchEnvios(ordenId?: string): Promise<ShipmentRow[]> {
   const { data, error } = await query;
   if (error) throw new Error(`envios: ${error.message}`);
   return (data ?? []) as ShipmentRow[];
+}
+
+/** Transportista asignado a un envío, sin capacidad ni documento (info_transportista_envio). */
+export interface TransportistaEnvio {
+  nombre: string;
+  telefono: string | null;
+  vehiculo: string | null;
+  placa: string | null;
+  carroceria: string | null;
+}
+
+/** Datos del transportista asignado al envío, o null si aún no tiene transporte. */
+export async function fetchTransportistaDeEnvio(
+  envioId: string,
+): Promise<TransportistaEnvio | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb.rpc("info_transportista_envio", { p_envio_id: envioId });
+  if (error) throw new Error(error.message);
+  return (data as TransportistaEnvio | null) ?? null;
+}
+
+/**
+ * Código de entrega de un envío en camino (solo el transportista de esa ruta).
+ * Cada llamada genera un código nuevo y el anterior deja de valer.
+ */
+export async function generarCodigoEntrega(
+  envioId: string,
+  fleteId: string,
+): Promise<{ codigo: string }> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { data, error } = await sb.rpc("generar_codigo_entrega", {
+    p_envio_id: envioId,
+    p_flete_id: fleteId,
+  });
+  if (error) throw new Error(error.message);
+  return data as { codigo: string };
+}
+
+/** Confirma la entrega con el código del QR o el escrito a mano (confirmar_entrega). */
+export async function confirmarEntrega(envioId: string, codigo: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { error } = await sb.rpc("confirmar_entrega", { p_envio_id: envioId, p_codigo: codigo });
+  if (error) throw new Error(error.message);
 }
 
 /** Unidades permitidas en el inventario; coinciden con la restricción de la base. */

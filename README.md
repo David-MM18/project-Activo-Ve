@@ -26,14 +26,14 @@ Sin `.env` la app abre, pero las vistas muestran que falta la conexión.
 
 ```sh
 npx tsc --noEmit            # tipos
-npm run lint                # eslint (0 errores; 17 advertencias conocidas, ver abajo)
-npm test                    # 23 pruebas (Vitest): registro, rutas del transportista, confirmación de entrega
+npm run lint                # eslint (0 errores; 15 advertencias conocidas, ver abajo)
+npm test                    # 16 pruebas (Vitest): registro y formatos de documentos, rutas de la app
 npm run build
 ```
 
-Advertencias conocidas del lint: 10 de `react-hooks/exhaustive-deps` (efectos que usan un
-objeto completo en vez de sus campos) y 7 de `react-refresh/only-export-components` (6 en
-`src/components/ui/`, generados por shadcn, y 1 en `DeliverySession.tsx`). No bloquean nada.
+Advertencias conocidas del lint: 9 de `react-hooks/exhaustive-deps` (efectos que usan un
+objeto completo en vez de sus campos) y 6 de `react-refresh/only-export-components` (todas en
+`src/components/ui/`, generados por shadcn). No bloquean nada.
 
 ---
 
@@ -55,10 +55,10 @@ objeto completo en vez de sus campos) y 7 de `react-refresh/only-export-componen
 | `src/components/av/ProviderResults.tsx` | Tarjetas de proveedores de una búsqueda. |
 | `src/components/av/ChatModal.tsx` | Conversación de una solicitud. |
 | `src/components/av/Tracking.tsx` | Lista de envíos, estado y mapa de cada uno. |
+| `src/components/av/EntregaQr.tsx` | Entrega con QR: `QrEntregaConductor` (transportista), `EscanerEntrega` (planta, cámara o código) y `DatosTransportista`. |
 | `src/components/av/ShipmentMap.tsx` | Mapa de un envío: origen, destino, ruta por carretera y recorrido simulado. |
 | `src/components/av/LocationPicker.tsx` | Selector de punto en el mapa (registro, solicitud, publicación de rutas). |
 | `src/components/av/CorridorLeafletMap.tsx` | Mapa del corredor de la portada: ruta entre nodos y ubicación GPS. |
-| `src/components/av/DeliverySession.tsx`, `DeliveryConfirmation.tsx` | Confirmación de entrega por QR de la beta. **Solo en memoria**; ver "Pendiente". |
 | `src/components/av/ui.tsx` | Piezas visuales: `Shell`, `Card`, `Kpi`, `Pills`, `PageTitle`... |
 | `src/components/ui/` | Componentes base generados por shadcn. No se editan a mano. |
 | `src/lib/api.ts` | **Única capa de datos** de la interfaz: RPC, consultas y funciones de Gemini. |
@@ -66,11 +66,10 @@ objeto completo en vez de sus campos) y 7 de `react-refresh/only-export-componen
 | `src/lib/sesion.ts` | Sesión en el navegador (`perfilId`, `rol`) y `useSesion()`. |
 | `src/lib/routing.ts` | Rutas con OSRM (dos servidores, con reintento), dirección con Nominatim y `mismoPunto`. |
 | `src/lib/registration.ts` | Reglas de validación del registro, RIF/cédula y tipos de cuenta. |
-| `src/lib/delivery-proof.ts`, `driver-routes.ts` | Reglas puras de la confirmación de entrega de la beta. Cubiertas por pruebas. |
 | `src/lib/data.ts` | Datos de demostración heredados (rutas de muestra, prioridades) y el tipo `Provider`. |
 | `src/lib/currency.ts`, `utils.ts` | Formato de dinero y clases de estilo. |
 | `src/lib/error-*.ts`, `lovable-error-reporting.ts` | Captura de errores de la plantilla de la que viene el proyecto. |
-| `src/test/` | Pruebas (Vitest): registro, rutas de la beta, validación de entregas y rutas de la app. |
+| `src/test/` | Pruebas (Vitest): registro, formatos de documentos y rutas de la app. |
 | `src/styles.css` | Tema oscuro, tokens de color y animaciones (respetan reduced-motion). |
 | `public/logo.svg`, `public/favicon.ico` | Logo provisional "AV" (favicon y encabezado). Sustituir por el logo definitivo cuando exista. |
 
@@ -91,6 +90,7 @@ objeto completo en vez de sus campos) y 7 de `react-refresh/only-export-componen
 | `migrations/20261130_perfil_instalacion.sql` | `obtener_perfil`, `actualizar_perfil`, instalación con contratista (`elegir_instalacion`) y recargo. |
 | `migrations/20261131_pago_antes_envio.sql` | `preparar_pago`; el envío exige cobro pagado; la instalación queda fija al crear el cobro. |
 | `migrations/20261132_chat_en_vivo.sql` | Publica `mensajes_chat` en Realtime para que el chat se actualice sin recargar. |
+| `migrations/20261133_entrega_qr.sql` | Entrega con QR: `generar_codigo_entrega`, `confirmar_entrega`, `info_transportista_envio`. Tabla `codigos_entrega` sin acceso por REST. |
 | `functions/buscar-proveedores/` | Edge Function: Gemini propone criterios y elige la mejor opción; la base filtra. |
 | `functions/diagnostico-ia/` | Edge Function heredada de diagnóstico. **La interfaz ya no la llama.** Candidata a retirar. |
 | `scripts/datos_simulados.sql` | Cuentas, inventario, rutas y solicitudes de demostración (idempotente). |
@@ -101,7 +101,7 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 `20261122_economics_ciclo`, `20261123_marketplace_workflow`, `20261124_busqueda_relevante`,
 `20261125_cuentas_y_filtros`, `20261126_perfiles_cobros`, `20261127_solo_coincidencias`,
 `20261128_inventario_categoria`, `20261129_documento_por_tipo`, `20261130_perfil_instalacion`,
-`20261131_pago_antes_envio`, `20261132_chat_en_vivo`.
+`20261131_pago_antes_envio`, `20261132_chat_en_vivo`, `20261133_entrega_qr`.
 
 ---
 
@@ -151,7 +151,17 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 2. La tarifa de retorno se calcula en el servidor: `tarifa base + tarifa por hora × (ida + retorno)`.
    El transportista ve solo su ganancia por viaje (90 % de la tarifa).
 
-### 5. Mapas y rutas
+### 5. Entrega con QR
+1. Cuando el envío está **en camino**, el transportista pulsa **Mostrar QR de entrega**
+   (`generar_codigo_entrega`). La base guarda solo la huella SHA-256 del código de 8 caracteres.
+2. Cada código nuevo reemplaza al anterior. El QR dice `AVE-ENTREGA|<envio>|<código>`.
+3. La planta, en **Seguimiento**, escanea el QR con la cámara (`jsQR`) o escribe el código.
+   `confirmar_entrega` valida el código y pasa el envío a **entregado** con la fecha.
+4. Un código de otro envío o incorrecto se rechaza con un mensaje; el envío no cambia.
+5. La planta ve al **transportista asignado** (nombre, teléfono, vehículo, placa y carrocería)
+   con `info_transportista_envio`. La capacidad de carga no se devuelve.
+
+### 6. Mapas y rutas
 - **Mapas**: Leaflet con tiles de OpenStreetMap.
 - **Rutas**: OSRM (`routing.ts`). Usa `router.project-osrm.org` y, si limita o no responde,
   `routing.openstreetmap.de`, con un reintento.
@@ -164,7 +174,7 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 - **Selector de punto**: el error de calles solo aparece si no carga ninguna casilla en 8 segundos.
 - **GPS**: el botón "Mi ubicación" del mapa de la portada usa la geolocalización del navegador.
 
-### 6. Perfil
+### 7. Perfil
 Cada panel tiene la pestaña **Mi perfil** (`PerfilCuenta.tsx`). `obtener_perfil` devuelve los datos
 de la cuenta sin la contraseña; `actualizar_perfil` guarda solo los campos propios de cada rol:
 teléfono; procesos, materiales y tarifa para el taller (se sincronizan con su ficha); vehículo,
@@ -234,9 +244,10 @@ supabase secrets set GEMINI_API_KEY=... --yes
 ## Pendiente
 
 - **Pasarela real de pago.** El cobro se registra, no se cobra con tarjeta ni con Binance.
-- **Confirmación de entrega por QR.** El flujo de `DeliverySession` y `DeliveryConfirmation` vive
-  solo en memoria y el panel del transportista no lo inicia; hoy no se muestra en la práctica.
-  Decidir: conectarlo a la base o retirarlo.
+- **Escáner de cámara sin probar en un teléfono real.** La prueba automática usó el código escrito;
+  el reconocimiento del QR con la cámara hay que probarlo en el teléfono de la planta.
+- **Datos del transportista en la vista de la planta.** Se muestran nombre, teléfono, vehículo y
+  placa por la entrega. Antes el requisito era no mostrarlos; confirmar que es el comportamiento deseado.
 - **Edge Function `diagnostico-ia`.** La interfaz ya no la llama. Retirarla o documentarla como
   servicio aparte.
 - **Notificaciones.** Hoy el aviso queda dentro de la app. El formulario de registro todavía
