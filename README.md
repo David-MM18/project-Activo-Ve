@@ -90,6 +90,7 @@ objeto completo en vez de sus campos) y 7 de `react-refresh/only-export-componen
 | `migrations/20261129_documento_por_tipo.sql` | Cédula V/E para transportistas y RIF J/G para empresas. |
 | `migrations/20261130_perfil_instalacion.sql` | `obtener_perfil`, `actualizar_perfil`, instalación con contratista (`elegir_instalacion`) y recargo. |
 | `migrations/20261131_pago_antes_envio.sql` | `preparar_pago`; el envío exige cobro pagado; la instalación queda fija al crear el cobro. |
+| `migrations/20261132_chat_en_vivo.sql` | Publica `mensajes_chat` en Realtime para que el chat se actualice sin recargar. |
 | `functions/buscar-proveedores/` | Edge Function: Gemini propone criterios y elige la mejor opción; la base filtra. |
 | `functions/diagnostico-ia/` | Edge Function heredada de diagnóstico. **La interfaz ya no la llama.** Candidata a retirar. |
 | `scripts/datos_simulados.sql` | Cuentas, inventario, rutas y solicitudes de demostración (idempotente). |
@@ -100,7 +101,7 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 `20261122_economics_ciclo`, `20261123_marketplace_workflow`, `20261124_busqueda_relevante`,
 `20261125_cuentas_y_filtros`, `20261126_perfiles_cobros`, `20261127_solo_coincidencias`,
 `20261128_inventario_categoria`, `20261129_documento_por_tipo`, `20261130_perfil_instalacion`,
-`20261131_pago_antes_envio`.
+`20261131_pago_antes_envio`, `20261132_chat_en_vivo`.
 
 ---
 
@@ -124,6 +125,8 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
    precio, distancia, orden), `buscar_proveedores` los aplica y calcula la relevancia, y Gemini
    elige la mejor opción. Si nada coincide, la interfaz lo dice; no muestra resultados sin relación.
 3. `crearSolicitudPresupuesto` crea la orden, la solicitud, el primer mensaje y el aviso al taller.
+   El chat (`ChatModal`) se actualiza en vivo: se suscribe a los INSERT de `mensajes_chat` con
+   Supabase Realtime, y para eso la tabla debe estar en la publicación `supabase_realtime`.
 4. El taller responde con precio y plazo (`responderPresupuesto`) y ve lo que recibe después de
    la comisión. Puede ofrecer **instalación con un contratista** (nombre, especialidad y precio).
 5. La planta decide si incluye la instalación (`elegir_instalacion`). Ya no se puede cambiar
