@@ -93,11 +93,15 @@ const initialDetails: Details = {
   tarifaEstimada: "",
 };
 
-/** Rol inicial según el enlace de la portada (?rol=comprador | vendedor | conductor). */
+/**
+ * Rol inicial según el enlace (?rol=comprador | vendedor | conductor). Las vistas protegidas
+ * usan el nombre de la cuenta en la base ("transportista"), así que también se acepta.
+ */
 function rolDesdeEnlace(): AccountRole {
   if (typeof window === "undefined") return "comprador";
   const valor = new URLSearchParams(window.location.search).get("rol");
-  return accountRoles.some((item) => item.id === valor) ? (valor as AccountRole) : "comprador";
+  const alias = valor === "transportista" ? "conductor" : valor;
+  return accountRoles.some((item) => item.id === alias) ? (alias as AccountRole) : "comprador";
 }
 
 /** El tipo de cuenta de la base (comprador / vendedor / transportista) según el rol de la pantalla. */
