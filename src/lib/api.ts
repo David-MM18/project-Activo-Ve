@@ -338,6 +338,8 @@ export interface CobroRow {
   neto_transportista_usd: number;
   instalacion_usd: number;
   recargo_instalacion_usd: number;
+  costo_envio_usd: number;
+  flete_id: string | null;
   estado: "pendiente" | "pagado";
 }
 
@@ -562,7 +564,8 @@ export async function fetchSolicitudesCotizacion(
   let query = sb
     .from("solicitudes_cotizacion")
     .select("*,orden:ordenes_criticas(*),taller:talleres(*)")
-    .order("created_at", { ascending: false })
+    // El último mensaje actualiza updated_at (trigger), así que lo más reciente va primero.
+    .order("updated_at", { ascending: false })
     .limit(50);
   if (filter.tallerId) query = query.eq("taller_id", filter.tallerId);
   if (filter.ordenId) query = query.eq("orden_id", filter.ordenId);
@@ -793,6 +796,67 @@ export async function confirmarEntrega(envioId: string, codigo: string): Promise
   if (!sb) throw new Error("No hay conexión con la plataforma.");
   const { error } = await sb.rpc("confirmar_entrega", { p_envio_id: envioId, p_codigo: codigo });
   if (error) throw new Error(error.message);
+}
+
+/** Proveedor guardado como favorito por una planta. */
+export interface FavoritoRow {
+  taller_id: string;
+  creado_en: string;
+  taller: TallerRow | null;
+}
+
+/** Favoritos de la planta, del más reciente al más antiguo. */
+export async function fetchFavoritos(plantaId: string): Promise<FavoritoRow[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("proveedores_favoritos")
+    .select("taller_id, creado_en, taller:talleres(*)")
+    .eq("planta_id", plantaId)
+    .order("creado_en", { ascending: false });
+  if (error) throw new Error(`favoritos: ${error.message}`);
+  return (data ?? []) as unknown as FavoritoRow[];
+}
+
+/**
+ * Guarda o quita un proveedor favorito. Solo se puede guardar uno con el que ya hay un pedido
+ * aceptado (función guardar_favorito).
+ */
+export async function marcarFavorito(
+  plantaId: string,
+  tallerId: string,
+  guardar: boolean,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { error } = await sb.rpc("guardar_favorito", {
+    p_planta_id: plantaId,
+    p_taller_id: tallerId,
+    p_guardar: guardar,
+  });
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * Mensajes del otro lado (no del propio rol) enviados después de `desde`.
+ * Sirve para el contador de mensajes no leídos del chat.
+ */
+export async function contarMensajesNuevos(
+  solicitudId: string,
+  rol: "planta" | "vendedor",
+  desde: string,
+): Promise<number> {
+  const sb = getSupabase();
+  if (!sb) return 0;
+  const otro = rol === "planta" ? "vendedor" : "planta";
+  const { count, error } = await sb
+    .from("mensajes_chat")
+    .select("id", { count: "exact", head: true })
+    .eq("solicitud_id", solicitudId)
+    .eq("remitente_rol", otro)
+    .gt("created_at", desde);
+  if (error) throw new Error(`mensajes: ${error.message}`);
+  return count ?? 0;
 }
 
 /** Unidades permitidas en el inventario; coinciden con la restricción de la base. */

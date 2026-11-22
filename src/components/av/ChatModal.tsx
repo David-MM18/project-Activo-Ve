@@ -10,7 +10,13 @@ import { Drawer } from "@base-ui/react/drawer";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { enviarMensajeChat, fetchMensajesChat, type ChatMessage } from "@/lib/api";
+import {
+  contarMensajesNuevos,
+  enviarMensajeChat,
+  fetchMensajesChat,
+  type ChatMessage,
+} from "@/lib/api";
+import { marcarChatLeido, suscribirLecturas, ultimaLectura } from "@/lib/chat-leidos";
 import { getSupabase } from "@/lib/supabase";
 
 type Message = {
@@ -49,6 +55,8 @@ export function ChatModal({
   senderName?: string;
 }) {
   const [open, setOpen] = useState(false);
+  // Mensajes del otro lado que llegaron después de la última vez que se abrió el chat.
+  const [nuevos, setNuevos] = useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -56,6 +64,44 @@ export function ChatModal({
   const [error, setError] = useState("");
   const isMobile = useIsMobile();
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Contador de no leídos: se actualiza al llegar un mensaje y al abrir o leer el chat.
+  useEffect(() => {
+    if (!requestId) return;
+    let cancelled = false;
+    const refrescar = () => {
+      contarMensajesNuevos(requestId, role, ultimaLectura(requestId, role))
+        .then((total) => {
+          if (!cancelled) setNuevos(total);
+        })
+        .catch(() => undefined);
+    };
+    refrescar();
+    const supabase = getSupabase();
+    const canal = supabase
+      ?.channel(`chat-aviso-${requestId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "mensajes_chat",
+          filter: `solicitud_id=eq.${requestId}`,
+        },
+        refrescar,
+      )
+      .subscribe();
+    const dejarDeEscuchar = suscribirLecturas(refrescar);
+    return () => {
+      cancelled = true;
+      dejarDeEscuchar();
+      if (supabase && canal) void supabase.removeChannel(canal);
+    };
+  }, [requestId, role]);
+
+  useEffect(() => {
+    if (open && requestId) marcarChatLeido(requestId, role);
+  }, [open, requestId, role]);
 
   useEffect(() => {
     if (!open || !requestId) return;
@@ -92,6 +138,8 @@ export function ChatModal({
               ? current
               : [...current, incoming],
           );
+          // Con el chat abierto, el mensaje ya se está viendo: no cuenta como no leído.
+          marcarChatLeido(requestId, role);
         },
       )
       .subscribe();
@@ -134,6 +182,14 @@ export function ChatModal({
     >
       <MessageCircle className="h-4 w-4" />
       {label}
+      {nuevos > 0 && (
+        <span
+          aria-label={`${nuevos} mensajes nuevos`}
+          className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold text-primary-foreground"
+        >
+          {nuevos}
+        </span>
+      )}
     </Button>
   );
 

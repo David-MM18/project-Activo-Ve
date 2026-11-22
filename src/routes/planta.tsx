@@ -13,7 +13,7 @@
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowRight, LoaderCircle, MapPin, PackageSearch, RefreshCw } from "lucide-react";
+import { ArrowRight, LoaderCircle, MapPin, PackageSearch, RefreshCw, Star } from "lucide-react";
 import { ActionZone, Card, Kpi, PageTitle, Pills, Shell } from "@/components/av/ui";
 import { ChatModal } from "@/components/av/ChatModal";
 import { LocationPicker } from "@/components/av/LocationPicker";
@@ -38,6 +38,9 @@ import {
 import { RequiereSesion } from "@/components/av/Sesion";
 import { PerfilCuenta } from "@/components/av/PerfilCuenta";
 import {
+  fetchFavoritos,
+  marcarFavorito,
+  type FavoritoRow,
   elegirInstalacion,
   prepararPago,
   fetchCobros,
@@ -78,7 +81,14 @@ export const Route = createFileRoute("/planta")({
   component: Planta,
 });
 
-const tabs = ["Órdenes", "Solicitudes", "Seguimiento", "Nueva solicitud", "Mi perfil"] as const;
+const tabs = [
+  "Órdenes",
+  "Solicitudes",
+  "Seguimiento",
+  "Nueva solicitud",
+  "Favoritos",
+  "Mi perfil",
+] as const;
 type PlantTab = (typeof tabs)[number];
 
 function Planta() {
@@ -169,6 +179,7 @@ function PanelPlanta() {
       <Pills options={tabs} value={tab} onChange={setTab} />
 
       {tab === "Mi perfil" && <PerfilCuenta />}
+      {tab === "Favoritos" && <FavoritosPlanta />}
       {tab === "Nueva solicitud" && (
         <NuevaSolicitud
           onCreated={() => refreshOrders("Solicitudes")}
@@ -631,7 +642,7 @@ function CobroResumen({
             : ""} por {formatMoney(request.precio_instalacion_usd ?? 0, "USD")}
           {recargoPct != null && (
             <span className="block text-xs text-muted-foreground">
-              La plataforma suma un recargo del {recargoPct} % sobre la instalación.
+              La plataforma suma un recargo del {recargoPct} % sobre el precio del producto.
             </span>
           )}
         </span>
@@ -641,7 +652,10 @@ function CobroResumen({
   if (!cobro) {
     if (ivaPct == null) return <div className="space-y-3">{oferta}</div>;
     const instalacion = request.instalacion_solicitada ? (request.precio_instalacion_usd ?? 0) : 0;
-    const recargo = instalacion * ((recargoPct ?? 0) / 100);
+    // El recargo de la plataforma es sobre el precio del producto.
+    const recargo = request.instalacion_solicitada
+      ? request.precio_ofertado_usd * ((recargoPct ?? 0) / 100)
+      : 0;
     const subtotal = request.precio_ofertado_usd + instalacion + recargo;
     const total = subtotal * (1 + ivaPct / 100);
     return (
@@ -650,6 +664,9 @@ function CobroResumen({
         <p className="rounded-xl bg-muted p-3 text-sm">
           Total a pagar: {formatMoney(subtotal, "USD")} + IVA {ivaPct} % ={" "}
           <strong>{formatMoney(total, "USD")}</strong>
+          <span className="block text-xs text-muted-foreground">
+            Incluye el costo de envío, que se calcula con el transporte al pagar.
+          </span>
         </p>
         <Button
           size="sm"
@@ -716,6 +733,10 @@ function CobroResumen({
         </>
       )}
       <div className="flex justify-between">
+        <span className="text-muted-foreground">Costo de envío</span>
+        <span>{formatMoney(cobro.costo_envio_usd, "USD")}</span>
+      </div>
+      <div className="flex justify-between">
         <span className="text-muted-foreground">IVA {cobro.iva_pct} %</span>
         <span>{formatMoney(cobro.iva_usd, "USD")}</span>
       </div>
@@ -745,6 +766,102 @@ function CobroResumen({
   );
 }
 
+/** Proveedores guardados como favoritos después de un pedido aceptado. */
+function FavoritosPlanta() {
+  const { sesion } = useSesion();
+  const [favoritos, setFavoritos] = useState<FavoritoRow[]>([]);
+  const [plantaId, setPlantaId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function cargar() {
+    if (!sesion) return;
+    setLoading(true);
+    setError("");
+    try {
+      const planta = await fetchPlantaDeSesion(sesion.perfilId);
+      setPlantaId(planta?.id ?? null);
+      setFavoritos(planta ? await fetchFavoritos(planta.id) : []);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudieron cargar los favoritos.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void cargar();
+    // cargar depende de la cuenta activa; se vuelve a leer al cambiar de sesión.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sesion?.perfilId]);
+
+  async function quitar(tallerId: string) {
+    if (!plantaId) return;
+    try {
+      await marcarFavorito(plantaId, tallerId, false);
+      await cargar();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo quitar el favorito.");
+    }
+  }
+
+  if (loading) return <LoadingCard label="Cargando favoritos…" />;
+  return (
+    <section className="space-y-4">
+      <div>
+        <h2 className="font-display text-xl font-bold">Proveedores favoritos</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Talleres con los que ya tienes un pedido aceptado y que guardaste para volver a pedirles.
+        </p>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-amber">
+          {error}
+        </p>
+      )}
+      {favoritos.length === 0 ? (
+        <Card className="py-10 text-center">
+          <Star className="mx-auto h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 font-semibold">Todavía no tienes favoritos</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Cuando un pedido esté aceptado, en Solicitudes podrás guardar al taller como favorito.
+          </p>
+        </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {favoritos.map((item) => (
+            <Card key={item.taller_id} className="space-y-3">
+              <div>
+                <p className="text-xs text-muted-foreground">
+                  Guardado el {new Date(item.creado_en).toLocaleDateString("es-VE")}
+                </p>
+                <h3 className="mt-1 font-display text-lg font-bold">
+                  {item.taller?.nombre ?? "Taller"}
+                </h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {item.taller?.zona_industrial ?? "Zona no indicada"}
+                </p>
+              </div>
+              <p className="text-sm">
+                <span className="text-muted-foreground">Procesos: </span>
+                {item.taller?.procesos?.join(", ") || "No indicados"}
+              </p>
+              <Button
+                variant="outline"
+                className="rounded-full"
+                onClick={() => void quitar(item.taller_id)}
+              >
+                <Star className="h-4 w-4 fill-current" />
+                Quitar de favoritos
+              </Button>
+            </Card>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => void }) {
   const [requests, setRequests] = useState<SolicitudCotizacion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -753,6 +870,9 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
   const [cobros, setCobros] = useState<CobroRow[]>([]);
   const [iva, setIva] = useState<number | null>(null);
   const [recargo, setRecargo] = useState<number | null>(null);
+  const { sesion } = useSesion();
+  const [plantaId, setPlantaId] = useState<string | null>(null);
+  const [favoritos, setFavoritos] = useState<Set<string>>(new Set());
 
   async function reload() {
     setLoading(true);
@@ -767,6 +887,14 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
       setCobros(cobroRows);
       setIva(config["iva_pct"] ?? null);
       setRecargo(config["recargo_instalacion_pct"] ?? null);
+      if (sesion) {
+        const planta = await fetchPlantaDeSesion(sesion.perfilId);
+        setPlantaId(planta?.id ?? null);
+        if (planta) {
+          const guardados = await fetchFavoritos(planta.id);
+          setFavoritos(new Set(guardados.map((item) => item.taller_id)));
+        }
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudieron cargar las solicitudes.");
     } finally {
@@ -775,7 +903,25 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
   }
   useEffect(() => {
     void reload();
-  }, []);
+    // Se vuelve a cargar cuando la sesión está lista (y así se conoce la planta).
+  }, [sesion?.perfilId]);
+
+  async function alternarFavorito(request: SolicitudCotizacion) {
+    if (!plantaId) return;
+    const guardar = !favoritos.has(request.taller_id);
+    setError("");
+    try {
+      await marcarFavorito(plantaId, request.taller_id, guardar);
+      setFavoritos((actual) => {
+        const siguiente = new Set(actual);
+        if (guardar) siguiente.add(request.taller_id);
+        else siguiente.delete(request.taller_id);
+        return siguiente;
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cambiar el favorito.");
+    }
+  }
 
   async function accept(request: SolicitudCotizacion) {
     const originLat = request.taller?.latitud;
@@ -811,11 +957,14 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
       ]);
       if (!route)
         throw new Error("El servicio gratuito de rutas no respondió. Intenta nuevamente.");
-      const transport = elegirTransporte(fletes, originLat, originLng);
-      if (!transport) throw new Error("No hay rutas de transporte disponibles para este envío.");
+      // El transporte es el mismo con el que se calculó el pago; si no hay cobro, se elige ahora.
+      const cobroDelPedido = cobros.find((item) => item.solicitud_id === request.id);
+      const fleteId =
+        cobroDelPedido?.flete_id ?? elegirTransporte(fletes, originLat, originLng)?.id;
+      if (!fleteId) throw new Error("No hay rutas de transporte disponibles para este envío.");
       await aceptarPresupuestoYCrearEnvio({
         solicitudId: request.id,
-        fleteId: transport.id,
+        fleteId,
         ruta: route.geometry,
         distanciaKm: route.distanceKm,
         duracionMinutos: route.durationMin,
@@ -890,6 +1039,21 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
                   title={`Chat · ${request.orden?.codigo_orden ?? "Solicitud"}`}
                   role="planta"
                 />
+                {request.estado === "aceptada" && plantaId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => void alternarFavorito(request)}
+                  >
+                    <Star
+                      className={cn("h-4 w-4", favoritos.has(request.taller_id) && "fill-current")}
+                    />
+                    {favoritos.has(request.taller_id)
+                      ? "Quitar de favoritos"
+                      : "Guardar como favorito"}
+                  </Button>
+                )}
                 {request.estado === "presupuesto_enviado" && (
                   <Button
                     disabled={

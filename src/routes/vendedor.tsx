@@ -17,7 +17,9 @@ import {
   fetchInventarioTaller,
   UNIDADES_INVENTARIO,
   fetchSolicitudesCotizacion,
+  fetchCobros,
   fetchConfiguracionCobros,
+  type CobroRow,
   fetchTallerDeSesion,
   isSupabaseConfigured,
   responderPresupuesto,
@@ -140,9 +142,16 @@ function SolicitudesInbox({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [price, setPrice] = useState("");
   const [comision, setComision] = useState<number | null>(null);
+  const [ivaPct, setIvaPct] = useState<number | null>(null);
+  const [recargoPct, setRecargoPct] = useState<number | null>(null);
+  const [cobros, setCobros] = useState<CobroRow[]>([]);
   useEffect(() => {
     fetchConfiguracionCobros()
-      .then((config) => setComision(config["comision_proveedor_pct"] ?? null))
+      .then((config) => {
+        setComision(config["comision_proveedor_pct"] ?? null);
+        setIvaPct(config["iva_pct"] ?? null);
+        setRecargoPct(config["recargo_instalacion_pct"] ?? null);
+      })
       .catch(() => setComision(null));
   }, []);
   const [hours, setHours] = useState("");
@@ -155,7 +164,12 @@ function SolicitudesInbox({
     setLoading(true);
     setError("");
     try {
-      setRequests(await fetchSolicitudesCotizacion({ tallerId }));
+      const [rows, cobroRows] = await Promise.all([
+        fetchSolicitudesCotizacion({ tallerId }),
+        fetchCobros(),
+      ]);
+      setRequests(rows);
+      setCobros(cobroRows);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudieron cargar las solicitudes.");
     } finally {
@@ -358,8 +372,8 @@ function SolicitudesInbox({
                           />
                         </label>
                         <p className="text-xs text-muted-foreground sm:col-span-3">
-                          La planta decide si la incluye. La plataforma suma un recargo sobre la
-                          instalación, que paga la planta.
+                          La planta decide si la incluye. Si la incluye, la plataforma suma un
+                          recargo del 15 % sobre el precio del producto, que paga la planta.
                         </p>
                       </div>
                     )}
@@ -370,6 +384,15 @@ function SolicitudesInbox({
                   </Button>
                 </div>
               )}
+              {(request.estado === "presupuesto_enviado" || request.estado === "aceptada") &&
+                request.precio_ofertado_usd != null && (
+                  <DesgloseCostos
+                    request={request}
+                    cobro={cobros.find((item) => item.solicitud_id === request.id) ?? null}
+                    ivaPct={ivaPct}
+                    recargoPct={recargoPct}
+                  />
+                )}
               {request.estado === "presupuesto_enviado" && request.precio_ofertado_usd != null && (
                 <p className="rounded-xl bg-muted p-3 text-sm">
                   Oferta enviada: <strong>{formatMoney(request.precio_ofertado_usd, "USD")}</strong>{" "}
@@ -645,4 +668,71 @@ function Status({ status }: { status: string }) {
         ? "bg-mint/15 text-mint"
         : "bg-amber/15 text-amber";
   return <span className={cn("rounded-full px-3 py-1 text-xs font-semibold", color)}>{label}</span>;
+}
+
+/**
+ * Lo que paga la planta, línea por línea: producto, instalación con contratista, recargo de la
+ * plataforma (solo sobre el producto), costo de envío, subtotal, IVA y total. Antes de pagar el
+ * envío aún no existe, porque el transporte se elige al pagar.
+ */
+function DesgloseCostos({
+  request,
+  cobro,
+  ivaPct,
+  recargoPct,
+}: {
+  request: SolicitudCotizacion;
+  cobro: CobroRow | null;
+  ivaPct: number | null;
+  recargoPct: number | null;
+}) {
+  const producto = request.precio_ofertado_usd ?? 0;
+  const instalacion = request.instalacion_solicitada ? (request.precio_instalacion_usd ?? 0) : 0;
+  const recargo = cobro
+    ? cobro.recargo_instalacion_usd
+    : request.instalacion_solicitada
+      ? producto * ((recargoPct ?? 0) / 100)
+      : 0;
+  const envio = cobro ? cobro.costo_envio_usd : 0;
+  const subtotal = producto + instalacion + recargo + envio;
+  const iva = cobro ? cobro.iva_usd : subtotal * ((ivaPct ?? 0) / 100);
+  const total = cobro ? cobro.total_pagar_usd : subtotal + iva;
+
+  const filas: [string, string][] = [["Producto", formatMoney(producto, "USD")]];
+  if (instalacion > 0) filas.push(["Instalación con contratista", formatMoney(instalacion, "USD")]);
+  if (recargo > 0)
+    filas.push([
+      `Recargo de la plataforma (${recargoPct ?? 0} % del producto)`,
+      formatMoney(recargo, "USD"),
+    ]);
+  filas.push([
+    "Costo de envío",
+    cobro ? formatMoney(envio, "USD") : "Se calcula cuando la planta paga",
+  ]);
+  filas.push(["Subtotal", formatMoney(subtotal, "USD")]);
+  filas.push([`IVA ${cobro?.iva_pct ?? ivaPct ?? 0} %`, formatMoney(iva, "USD")]);
+
+  return (
+    <div className="space-y-2 rounded-xl border border-border p-4 text-sm">
+      <p className="font-semibold">Desglose de la planta</p>
+      <dl className="space-y-1.5">
+        {filas.map(([etiqueta, valor]) => (
+          <div key={etiqueta} className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">{etiqueta}</dt>
+            <dd>{valor}</dd>
+          </div>
+        ))}
+        <div className="flex justify-between gap-3 border-t border-border pt-2 font-semibold">
+          <dt>Total que paga la planta</dt>
+          <dd>{formatMoney(total, "USD")}</dd>
+        </div>
+      </dl>
+      {cobro && (
+        <p className="text-xs text-muted-foreground">
+          Comisión de la plataforma: {formatMoney(cobro.comision_proveedor_usd, "USD")}. Recibes{" "}
+          {formatMoney(cobro.neto_proveedor_usd, "USD")}.
+        </p>
+      )}
+    </div>
+  );
 }

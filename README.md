@@ -92,9 +92,11 @@ objeto completo en vez de sus campos) y 6 de `react-refresh/only-export-componen
 | `migrations/20261131_pago_antes_envio.sql` | `preparar_pago`; el envío exige cobro pagado; la instalación queda fija al crear el cobro. |
 | `migrations/20261132_chat_en_vivo.sql` | Publica `mensajes_chat` en Realtime para que el chat se actualice sin recargar. |
 | `migrations/20261133_entrega_qr.sql` | Entrega con QR: `generar_codigo_entrega`, `confirmar_entrega`, `info_transportista_envio`. Tabla `codigos_entrega` sin acceso por REST. |
+| `migrations/20261134_costos_favoritos_chat.sql` | Cobro con costo de envío y recargo solo sobre el producto; `proveedores_favoritos` y `guardar_favorito`; el último mensaje actualiza la solicitud. |
 | `functions/buscar-proveedores/` | Edge Function: Gemini propone criterios y elige la mejor opción; la base filtra. |
 | `functions/diagnostico-ia/` | Edge Function heredada de diagnóstico. **La interfaz ya no la llama.** Candidata a retirar. |
-| `scripts/datos_simulados.sql` | Cuentas, inventario, rutas y solicitudes de demostración (idempotente). |
+| `scripts/limpiar_datos.sql` | Borra cuentas y datos de las vistas. Conserva el esquema y `configuracion_plataforma`. |
+| `scripts/datos_simulados.sql` | Tres cuentas y una orden que las relaciona (idempotente). |
 | `scripts/reset_demo.sql`, `smoke_test.sql` | Demo original y prueba de humo con `ROLLBACK`. |
 | `config.toml` | Nombre del proyecto y configuración de funciones. |
 
@@ -102,7 +104,8 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 `20261122_economics_ciclo`, `20261123_marketplace_workflow`, `20261124_busqueda_relevante`,
 `20261125_cuentas_y_filtros`, `20261126_perfiles_cobros`, `20261127_solo_coincidencias`,
 `20261128_inventario_categoria`, `20261129_documento_por_tipo`, `20261130_perfil_instalacion`,
-`20261131_pago_antes_envio`, `20261132_chat_en_vivo`, `20261133_entrega_qr`.
+`20261131_pago_antes_envio`, `20261132_chat_en_vivo`, `20261133_entrega_qr`,
+`20261134_costos_favoritos_chat`.
 
 ---
 
@@ -135,16 +138,31 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 
 ### 3. Pago y envío (el pago va antes)
 1. Con el presupuesto recibido, la planta pulsa **Pagar … para habilitar el envío**.
-   `prepararPago` crea el cobro con el total (repuesto + instalación + recargo + IVA) y
-   `pagarCobro` lo marca como pagado.
+   `prepararPago` crea el cobro con el total y `pagarCobro` lo marca como pagado. El total es:
+   - **Producto** (precio ofertado).
+   - **Instalación** con contratista, si la planta la incluye.
+   - **Recargo de la plataforma**: 15 % del precio del producto, solo si hay instalación.
+   - **Costo de envío**: tarifa base + tarifa por hora × (ida + vuelta) de la ruta más cercana al taller.
+   - **IVA** 16 % sobre el subtotal.
 2. Solo con el cobro pagado se habilita **Aceptar e iniciar envío**. Antes, el botón dice
    "Paga primero para iniciar el envío".
-3. `aceptarPresupuestoYCrearEnvio` calcula la ruta por carretera (OSRM), elige el transporte más
-   cercano con tarifa por hora más baja (`elegirTransporte`) y crea el envío con su ruta.
+3. `aceptarPresupuestoYCrearEnvio` calcula la ruta por carretera (OSRM) y crea el envío con el
+   transporte que se eligió al pagar (el del cobro). Si el cobro no tiene transporte, usa
+   `elegirTransporte`.
 4. En la base:
    - `exigir_pago_antes_de_envio` rechaza cualquier envío cuya solicitud no tenga cobro pagado.
    - `calcular_cobro_envio` asocia el cobro al envío y calcula la ganancia del transportista.
 5. El pago es simulado: queda registrado, pero no hay pasarela real (ver "Pendiente").
+6. El taller ve el mismo desglose en su tarjeta de solicitud (`DesgloseCostos`): producto,
+   instalación, recargo, costo de envío, subtotal, IVA, total, y lo que recibe después de su comisión.
+   Antes de pagar, el envío se muestra como "se calcula cuando la planta paga".
+
+### 3b. Chat, no leídos y favoritos
+- El botón **Abrir conversación** muestra cuántos mensajes nuevos llegaron del otro lado. Se
+  actualiza en vivo y se pone en cero al abrir el chat (`lib/chat-leidos.ts`, guardado en el navegador).
+- Cada mensaje nuevo sube la solicitud arriba de la lista (trigger que actualiza `updated_at`).
+- Después de un pedido aceptado, la planta guarda al taller como **favorito** (`guardar_favorito`:
+  solo si ya hay un pedido aceptado con él). Los favoritos están en la pestaña **Favoritos**.
 
 ### 4. Ruta del transportista
 1. `publicarRutaTransportista` llama a la RPC con el perfil, el horario, origen, destino y tarifa
@@ -185,8 +203,16 @@ carga máxima y zona para el transportista.
 
 ## Datos de demostración
 
-Hay **tres cuentas**, una por tipo de usuario. Cargan con inventario, una ruta de transporte y tres solicitudes que se relacionan
-entre sí (idempotente, se puede repetir):
+Hay **tres cuentas** y **una sola orden** que las relaciona. Para empezar desde cero:
+
+```sh
+supabase db query --file supabase/scripts/limpiar_datos.sql --remote --yes     # borra las vistas
+supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes   # carga la demo
+```
+
+La orden: la planta pide acero a taller1 con instalación de un contratista; la planta paga
+($1.006,30 con IVA y envío), transporte1 lo lleva y el envío queda en camino con el QR de entrega.
+El taller tiene dos mensajes sin leer de la planta, y la planta tiene dos del taller. Idempotente:
 
 ```sh
 supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
@@ -196,14 +222,15 @@ supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
 
 | Vista | Correo | Qué encuentras |
 |---|---|---|
-| Comprador (planta) | `planta1@demo.com` | Alimentos del Centro. Pide un eje a taller1 (esperando respuesta). Compró acero a taller1: pagado y **en camino** con transporte1 (escaneo del QR). Tiene un presupuesto con instalación que decide si incluir. |
-| Vendedor (taller) | `taller1@demo.com` | Metalmecánica Castillito. Responde la solicitud del eje, vio aceptada la del acero (envío asignado) y tiene el presupuesto de engranes con instalación enviado. |
-| Transportista | `transporte1@demo.com` | Juan Pérez. Ruta publicada y el envío en camino de la planta. Genera el QR de entrega. |
+| Comprador (planta) | `planta1@demo.com` | Alimentos del Centro. Pagó el acero, va en camino y puede guardar al taller como favorito. |
+| Vendedor (taller) | `taller1@demo.com` | Metalmecánica Castillito. Ve el desglose de costos y el envío asignado. |
+| Transportista | `transporte1@demo.com` | Juan Pérez. Ruta publicada y el envío en camino. Genera el QR de entrega. |
 
 Las tres cuentas tienen correos distintos y datos propios (RIF o cédula, empresa, vehículo).
 
 En `/acceso`, cada tipo de cuenta (Comprador, Vendedor, Conductor) trae escrito su correo y su
-contraseña (`src/lib/demo-accounts.ts`). Al cambiar de tipo, el correo cambia con él. Son solo para la demostración.
+contraseña, y al cambiar de tipo el correo cambia con él. En cada vista protegida, el botón
+**Acceso directo de demostración** entra con la cuenta de ese tipo. Ambos usan `src/lib/demo-accounts.ts`.
 
 ---
 
@@ -256,5 +283,10 @@ supabase secrets set GEMINI_API_KEY=... --yes
 - **Contratista.** Se registra como texto dentro de la oferta; no tiene cuenta propia.
 - **Calidad de Gemini.** Falta medir la búsqueda con más casos reales.
 - **Advertencias de lint.** Las 10 de dependencias de efectos se pueden resolver una por una.
-- **Accesos de demostración en la pantalla de acceso.** Quitar `src/lib/demo-accounts.ts` (y la
-  precarga de correo y contraseña en `Access.tsx`) antes de usar cuentas reales.
+- **Accesos de demostración.** Quitar `src/lib/demo-accounts.ts`, la precarga de `Access.tsx` y el
+  botón de `Sesion.tsx` antes de usar cuentas reales.
+- **Recargo del 15 %.** Se aplica sobre el precio del producto cuando hay instalación. Antes
+  era sobre la instalación; el cambio sigue la indicación de la demo y se ajusta en
+  `configuracion_plataforma` (`recargo_instalacion_pct`).
+- **Costo de envío antes de pagar.** Se estima con la ruta más cercana al taller; el envío
+  final usa el mismo transporte, pero la ruta por carretera se calcula al aceptar.

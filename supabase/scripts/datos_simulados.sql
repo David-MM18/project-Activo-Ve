@@ -1,20 +1,17 @@
 -- ============================================================
--- Activo VE - Datos simulados para demostración.
+-- Activo VE - Datos de demostración: tres cuentas y una sola orden que las relaciona.
 --
--- Deja tres cuentas, una por tipo de usuario, con inventario, una ruta de transporte
--- y una solicitud de ejemplo:
---   planta1@demo.com       comprador     (Alimentos del Centro)
---   taller1@demo.com       vendedor      (Metalmecánica Castillito)
---   transporte1@demo.com   transportista (Juan Pérez)
--- Contraseña de las tres: demo1234
+--   Comprador    planta1@demo.com       Alimentos del Centro C.A.
+--   Vendedor     taller1@demo.com       Metalmecánica Castillito C.A.
+--   Conductor    transporte1@demo.com   Juan Pérez (Chevrolet NPR 2020)
+--   Contraseña de las tres: demo1234
 --
--- Historia que se relaciona entre las tres cuentas:
---   * planta1 pide un eje a taller1 (solicitud esperando respuesta).
---   * planta1 compra acero a taller1; lo lleva transporte1 y va en camino (QR de entrega).
---   * taller1 ofrece engranes con instalación; planta1 decide si la incluye.
+-- La orden: la planta pide un eje de repuesto; el taller ofrece el acero con instalación
+-- de un contratista; la planta paga (repuesto + instalación + recargo + envío + IVA);
+-- el conductor lo lleva y el envío queda en camino con el QR de entrega.
 --
--- Es idempotente: si se ejecuta de nuevo, no duplica cuentas ni datos.
--- Requiere las migraciones hasta 20261133 aplicadas.
+-- Requiere las migraciones hasta 20261134. Para empezar desde cero, ejecutar antes
+-- scripts/limpiar_datos.sql. Es idempotente: si ya existe, no duplica nada.
 --
 -- Ejecutar:
 --   supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
@@ -22,9 +19,7 @@
 
 BEGIN;
 
--- ------------------------------------------------------------
 -- 1. Cuentas (registrar_perfil cifra la contraseña)
--- ------------------------------------------------------------
 DO $$
 DECLARE
   c JSONB;
@@ -44,24 +39,20 @@ BEGIN
 END;
 $$;
 
--- ------------------------------------------------------------
--- 2. Inventario del taller de demostración
--- ------------------------------------------------------------
+-- 2. Inventario del taller
 INSERT INTO public.inventario_talleres
   (taller_id, producto, categoria, descripcion, cantidad, unidad, precio_usd, disponible)
 SELECT t.id, v.producto, v.categoria, v.descripcion, v.cantidad, v.unidad, v.precio, v.cantidad > 0
   FROM (VALUES
-    ('Eje sinfín para reductor', 'Transmisión', 'Acero AISI 4140, mecanizado y chavetero', 2, 'piezas', 720),
     ('Acero AISI 4140 barra Ø70', 'Aceros', 'Barra para fabricación de ejes', 12, 'metros', 95),
+    ('Eje sinfín para reductor', 'Transmisión', 'Acero AISI 4140, mecanizado y chavetero', 2, 'piezas', 720),
     ('Engranes rectos módulo 2', 'Transmisión', 'Dentado recto, 40 dientes', 6, 'piezas', 180)
   ) AS v(producto, categoria, descripcion, cantidad, unidad, precio)
   JOIN perfiles p ON p.correo = 'taller1@demo.com'
   JOIN talleres t ON t.perfil_id = p.id
 ON CONFLICT (taller_id, producto) DO NOTHING;
 
--- ------------------------------------------------------------
 -- 3. Ruta publicada del transportista (la capacidad sale de su perfil)
--- ------------------------------------------------------------
 DO $$
 DECLARE
   v_perfil UUID;
@@ -71,110 +62,71 @@ BEGIN
     PERFORM publicar_ruta_transportista(
       v_perfil, '', 'Plataforma', 'Caracas', 'Valencia',
       10.4806, -66.9036, 10.1622, -67.9972,
-      now() + INTERVAL '3 hours',
-      30, 2.5, 2.5
+      now() + INTERVAL '3 hours', 30, 2.5, 2.5
     );
   END IF;
+  UPDATE fletes_retorno SET estado = 'en_ruta', espacio_disponible_pct = 60 WHERE perfil_id = v_perfil;
 END;
 $$;
 
--- ------------------------------------------------------------
--- 4. Solicitud de ejemplo: la planta pide un eje; el taller aún no responde.
--- ------------------------------------------------------------
-DO $$
-DECLARE
-  v_planta UUID; v_taller UUID; v_inv UUID; d JSONB;
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM solicitudes_cotizacion s JOIN ordenes_criticas o ON o.id = s.orden_id
-     WHERE o.descripcion_falla = 'Se fracturó el eje sinfín del reductor de la línea 3. Pido eje nuevo.'
-  ) THEN
-    SELECT p.id INTO v_planta FROM plantas p JOIN perfiles pf ON pf.id = p.perfil_id WHERE pf.correo = 'planta1@demo.com';
-    SELECT t.id INTO v_taller FROM talleres t JOIN perfiles pf ON pf.id = t.perfil_id WHERE pf.correo = 'taller1@demo.com';
-    SELECT i.id INTO v_inv FROM inventario_talleres i WHERE i.taller_id = v_taller AND i.producto = 'Eje sinfín para reductor';
-    IF v_planta IS NOT NULL AND v_taller IS NOT NULL AND v_inv IS NOT NULL THEN
-      d := crear_solicitud_presupuesto(v_planta, v_taller, v_inv,
-        'Se fracturó el eje sinfín del reductor de la línea 3. Pido eje nuevo.', 'stock', 'express', 'critica', 18,
-        10.1622, -67.9972, 'Zona Industrial de Valencia, Carabobo');
-    END IF;
-  END IF;
-END;
-$$;
-
--- ------------------------------------------------------------
--- 5. Envío en camino: planta1 compra acero a taller1; lo lleva transporte1.
---    Recorre el flujo real: presupuesto, pago, aceptación. Así el QR de entrega,
---    el seguimiento y los datos del transportista tienen algo que mostrar.
--- ------------------------------------------------------------
+-- 4. La orden: pedido, presupuesto con instalación, pago y envío en camino
 DO $$
 DECLARE
   v_planta UUID; v_taller UUID; v_inv UUID; v_flete UUID;
   d JSONB; v_sol UUID; v_cobro JSONB;
   v_marca TEXT := 'Acero AISI 4140 para fabricar un eje de repuesto, 5 metros.';
 BEGIN
-  IF NOT EXISTS (
+  IF EXISTS (
     SELECT 1 FROM solicitudes_cotizacion s JOIN ordenes_criticas o ON o.id = s.orden_id
      WHERE o.descripcion_falla = v_marca
   ) THEN
-    SELECT p.id INTO v_planta FROM plantas p JOIN perfiles pf ON pf.id = p.perfil_id WHERE pf.correo = 'planta1@demo.com';
-    SELECT t.id INTO v_taller FROM talleres t JOIN perfiles pf ON pf.id = t.perfil_id WHERE pf.correo = 'taller1@demo.com';
-    SELECT i.id INTO v_inv FROM inventario_talleres i WHERE i.taller_id = v_taller AND i.producto = 'Acero AISI 4140 barra Ø70';
-    SELECT f.id INTO v_flete FROM fletes_retorno f JOIN perfiles pf ON pf.id = f.perfil_id WHERE pf.correo = 'transporte1@demo.com';
-    IF v_planta IS NOT NULL AND v_taller IS NOT NULL AND v_inv IS NOT NULL AND v_flete IS NOT NULL THEN
-      d := crear_solicitud_presupuesto(v_planta, v_taller, v_inv, v_marca,
-        'stock', 'express', 'alta', 24, 10.1622, -67.9972, 'Zona Industrial de Valencia, Carabobo');
-      v_sol := (d->>'solicitud_id')::UUID;
-      UPDATE solicitudes_cotizacion SET estado = 'presupuesto_enviado', precio_ofertado_usd = 450, plazo_ofertado_hrs = 4
-       WHERE id = v_sol;
-      v_cobro := preparar_pago(v_sol);
-      PERFORM pagar_cobro((v_cobro->>'cobro_id')::UUID);
-      -- La ruta del transportista debe estar disponible para asignarla.
-      UPDATE fletes_retorno SET estado = 'en_ruta', espacio_disponible_pct = 60 WHERE id = v_flete;
-      PERFORM aceptar_presupuesto_y_crear_envio(v_sol, v_flete, '[]'::JSONB, 13.2, 22);
-    END IF;
+    RETURN;
   END IF;
-END;
-$$;
 
--- ------------------------------------------------------------
--- 6. Presupuesto con instalación: taller1 ofrece engranes con un contratista.
---    La planta decide si incluye la instalación antes de pagar.
--- ------------------------------------------------------------
-DO $$
-DECLARE
-  v_planta UUID; v_taller UUID; v_inv UUID; d JSONB; v_sol UUID;
-  v_marca TEXT := 'Engranes rectos módulo 2 para caja de transmisión, 6 piezas.';
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM solicitudes_cotizacion s JOIN ordenes_criticas o ON o.id = s.orden_id
-     WHERE o.descripcion_falla = v_marca
-  ) THEN
-    SELECT p.id INTO v_planta FROM plantas p JOIN perfiles pf ON pf.id = p.perfil_id WHERE pf.correo = 'planta1@demo.com';
-    SELECT t.id INTO v_taller FROM talleres t JOIN perfiles pf ON pf.id = t.perfil_id WHERE pf.correo = 'taller1@demo.com';
-    SELECT i.id INTO v_inv FROM inventario_talleres i WHERE i.taller_id = v_taller AND i.producto = 'Engranes rectos módulo 2';
-    IF v_planta IS NOT NULL AND v_taller IS NOT NULL AND v_inv IS NOT NULL THEN
-      d := crear_solicitud_presupuesto(v_planta, v_taller, v_inv, v_marca,
-        'stock', 'tiempo', 'media', 48, 10.1622, -67.9972, 'Zona Industrial de Valencia, Carabobo');
-      v_sol := (d->>'solicitud_id')::UUID;
-      UPDATE solicitudes_cotizacion
-         SET estado = 'presupuesto_enviado', precio_ofertado_usd = 1080, plazo_ofertado_hrs = 24,
-             instalacion_ofrecida = true, precio_instalacion_usd = 200,
-             contratista_nombre = 'Montajes Industriales Carabobo',
-             contratista_especialidad = 'cajas de transmisión'
-       WHERE id = v_sol;
-      INSERT INTO mensajes_chat (solicitud_id, remitente_rol, remitente_nombre, contenido)
-      VALUES (v_sol, 'vendedor', 'Metalmecánica Castillito C.A.',
-        'Presupuesto: $1.080 USD · 24 horas. Incluye instalación con Montajes Industriales Carabobo por $200 USD (la plataforma suma un recargo).');
-    END IF;
+  SELECT p.id INTO v_planta FROM plantas p JOIN perfiles pf ON pf.id = p.perfil_id WHERE pf.correo = 'planta1@demo.com';
+  SELECT t.id INTO v_taller FROM talleres t JOIN perfiles pf ON pf.id = t.perfil_id WHERE pf.correo = 'taller1@demo.com';
+  SELECT i.id INTO v_inv FROM inventario_talleres i WHERE i.taller_id = v_taller AND i.producto = 'Acero AISI 4140 barra Ø70';
+  SELECT f.id INTO v_flete FROM fletes_retorno f JOIN perfiles pf ON pf.id = f.perfil_id WHERE pf.correo = 'transporte1@demo.com';
+  IF v_planta IS NULL OR v_taller IS NULL OR v_inv IS NULL OR v_flete IS NULL THEN
+    RETURN;
   END IF;
+
+  d := crear_solicitud_presupuesto(v_planta, v_taller, v_inv, v_marca,
+    'stock', 'express', 'alta', 24, 10.1622, -67.9972, 'Zona Industrial de Valencia, Carabobo');
+  v_sol := (d->>'solicitud_id')::UUID;
+
+  -- El taller responde con precio, plazo e instalación con un contratista.
+  UPDATE solicitudes_cotizacion
+     SET estado = 'presupuesto_enviado', precio_ofertado_usd = 450, plazo_ofertado_hrs = 4,
+         instalacion_ofrecida = true, precio_instalacion_usd = 200,
+         contratista_nombre = 'Montajes Industriales Carabobo',
+         contratista_especialidad = 'reductores y ejes',
+         instalacion_solicitada = true
+   WHERE id = v_sol;
+  INSERT INTO mensajes_chat (solicitud_id, remitente_rol, remitente_nombre, contenido) VALUES
+    (v_sol, 'vendedor', 'Metalmecánica Castillito C.A.',
+     'Presupuesto: $450 USD · 4 horas. Incluye instalación con Montajes Industriales Carabobo por $200 USD.'),
+    (v_sol, 'planta', 'Alimentos del Centro C.A.',
+     '¿El acero sale hoy? Necesitamos la instalación antes del viernes.');
+
+  -- La planta paga; después se acepta y el envío sale con el transportista del cobro.
+  v_cobro := preparar_pago(v_sol);
+  PERFORM pagar_cobro((v_cobro->>'cobro_id')::UUID);
+  PERFORM aceptar_presupuesto_y_crear_envio(v_sol, v_flete, '[]'::JSONB, 13.2, 22);
+
+  -- Mensaje del taller después de aceptar: queda sin leer para la planta.
+  INSERT INTO mensajes_chat (solicitud_id, remitente_rol, remitente_nombre, contenido) VALUES
+    (v_sol, 'vendedor', 'Metalmecánica Castillito C.A.',
+     'Acero cortado y listo. Juan Pérez ya va en camino a recogerlo; te envío el QR de entrega cuando llegue.');
 END;
 $$;
 
 COMMIT;
 
--- Resumen de lo que quedó cargado
-SELECT 'cuentas' AS dato, count(*) AS n FROM perfiles WHERE correo LIKE '%@demo.com'
+-- Resumen
+SELECT 'cuentas' AS dato, count(*) AS n FROM perfiles
 UNION ALL SELECT 'inventario', count(*) FROM inventario_talleres
-UNION ALL SELECT 'rutas', count(*) FROM fletes_retorno WHERE perfil_id IS NOT NULL
-UNION ALL SELECT 'solicitudes', count(*) FROM solicitudes_cotizacion
-UNION ALL SELECT 'envios', count(*) FROM envios;
+UNION ALL SELECT 'rutas', count(*) FROM fletes_retorno
+UNION ALL SELECT 'ordenes', count(*) FROM ordenes_criticas
+UNION ALL SELECT 'envios en camino', count(*) FROM envios WHERE estado = 'en_camino'
+UNION ALL SELECT 'cobros pagados', count(*) FROM cobros WHERE estado = 'pagado';
