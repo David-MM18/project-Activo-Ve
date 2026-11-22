@@ -66,6 +66,7 @@ objeto completo en vez de sus campos) y 6 de `react-refresh/only-export-componen
 | `src/lib/sesion.ts` | Sesión en el navegador (`perfilId`, `rol`) y `useSesion()`. |
 | `src/lib/routing.ts` | Rutas con OSRM (dos servidores, con reintento), dirección con Nominatim y `mismoPunto`. |
 | `src/lib/registration.ts` | Reglas de validación del registro, RIF/cédula y tipos de cuenta. |
+| `src/lib/demo-accounts.ts` | Las tres cuentas de demostración y su acceso rápido en `/acceso`. |
 | `src/lib/data.ts` | Datos de demostración heredados (rutas de muestra, prioridades) y el tipo `Provider`. |
 | `src/lib/currency.ts`, `utils.ts` | Formato de dinero y clases de estilo. |
 | `src/lib/error-*.ts`, `lovable-error-reporting.ts` | Captura de errores de la plantilla de la que viene el proyecto. |
@@ -184,26 +185,23 @@ carga máxima y zona para el transportista.
 
 ## Datos de demostración
 
-Carga cuentas, inventario, rutas y solicitudes de ejemplo (idempotente, se puede repetir):
+Hay **tres cuentas**, una por tipo de usuario. Cargan con inventario, una ruta de transporte y una
+solicitud de ejemplo (idempotente, se puede repetir):
 
 ```sh
 supabase db query --file supabase/scripts/datos_simulados.sql --remote --yes
 ```
 
-**Contraseña de todas las cuentas de demostración: `demo1234`**
+**Contraseña de las tres cuentas: `demo1234`**
 
 | Vista | Correo | Qué encuentras |
 |---|---|---|
-| Planta | `planta1@demo.com` | Alimentos del Centro. Una solicitud esperando respuesta del taller. |
-| Planta | `planta2@demo.com` | Envases Carabobo. Presupuesto con instalación y un envío aceptado. |
-| Taller | `taller1@demo.com` | Metalmecánica Castillito. Una solicitud nueva por responder. |
-| Taller | `taller2@demo.com` | Mecanizados Los Guayos. Un envío aceptado y su cobro. |
-| Taller | `taller3@demo.com` | Rodamientos y Ejes Valencia. Presupuesto con instalación ya enviado. |
-| Transportista | `transporte1@demo.com` | Juan Pérez (Caracas). Ruta publicada y envío asignado con su ganancia. |
-| Transportista | `transporte2@demo.com` | María Rivas. Ruta Puerto Cabello – Valencia. |
-| Transportista | `transporte3@demo.com` | Carlos Díaz. Ruta Valencia – Caracas. |
+| Comprador (planta) | `planta1@demo.com` | Alimentos del Centro. Una solicitud esperando respuesta del taller. |
+| Vendedor (taller) | `taller1@demo.com` | Metalmecánica Castillito. Inventario y la solicitud por responder. |
+| Transportista | `transporte1@demo.com` | Juan Pérez (Caracas). Ruta publicada. |
 
-Las cuentas anteriores (`*.activo.test`) siguen existiendo con su contraseña original.
+En `/acceso`, el correo y la contraseña de la cuenta del tipo elegido ya vienen escritos, y hay tres
+botones de **acceso rápido** (`src/lib/demo-accounts.ts`). Son solo para la demostración.
 
 ---
 
@@ -256,4 +254,5 @@ supabase secrets set GEMINI_API_KEY=... --yes
 - **Contratista.** Se registra como texto dentro de la oferta; no tiene cuenta propia.
 - **Calidad de Gemini.** Falta medir la búsqueda con más casos reales.
 - **Advertencias de lint.** Las 10 de dependencias de efectos se pueden resolver una por una.
-- **Cuentas antiguas** `*.activo.test`: borrarlas o cambiar su contraseña.
+- **Accesos de demostración en la pantalla de acceso.** Quitar `src/lib/demo-accounts.ts` y los
+  botones "Acceso rápido" antes de usar cuentas reales.

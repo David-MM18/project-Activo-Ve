@@ -11,7 +11,7 @@
  * El tipo inicial se toma de la URL: /acceso?rol=comprador | vendedor | conductor.
  */
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent, type InputHTMLAttributes } from "react";
+import { useEffect, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -36,6 +36,7 @@ import {
 } from "@/lib/registration";
 import { LocationPicker } from "@/components/av/LocationPicker";
 import { reverseGeocode } from "@/lib/routing";
+import { CUENTAS_DEMO, type RolDemo } from "@/lib/demo-accounts";
 import { cn } from "@/lib/utils";
 import { iniciarSesionCuenta, registrarCuenta } from "@/lib/api";
 import { guardarSesion, PANEL_ROL, type RolCuenta } from "@/lib/sesion";
@@ -105,13 +106,21 @@ function rolDeCuenta(role: AccountRole): RolCuenta {
 }
 
 export function Access({ mode }: { mode: "login" | "register" }) {
-  const [role, setRole] = useState<AccountRole>(rolDesdeEnlace);
+  // El tipo de la URL se lee al montar (no al crear el estado) para no desincronizar el render del servidor.
+  const [role, setRole] = useState<AccountRole>("comprador");
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [visible, setVisible] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+  // Al abrir /acceso?rol=... se elige ese tipo y se escribe su cuenta demo; solo falta pulsar "Entrar".
+  useEffect(() => {
+    const inicial = rolDesdeEnlace();
+    setRole(inicial);
+    setLoginEmail(CUENTAS_DEMO[inicial].correo);
+    setLoginPassword(CUENTAS_DEMO[inicial].password);
+  }, []);
   const [details, setDetails] = useState<Details>(initialDetails);
   const [sites, setSites] = useState<Site[]>([
     { id: 1, name: "", use: "Planta", address: "", point: null },
@@ -147,6 +156,23 @@ export function Access({ mode }: { mode: "login" | "register" }) {
     try {
       const cuenta = await iniciarSesionCuenta(loginEmail, loginPassword);
       entrar(cuenta.rol, cuenta.perfil_id, cuenta.nombre, cuenta.correo);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo iniciar sesión.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Acceso rápido con una cuenta demo (ver lib/demo-accounts.ts).
+  async function entrarComoDemo(rol: RolDemo) {
+    const cuenta = CUENTAS_DEMO[rol];
+    setLoginEmail(cuenta.correo);
+    setLoginPassword(cuenta.password);
+    setError("");
+    setBusy(true);
+    try {
+      const entrada = await iniciarSesionCuenta(cuenta.correo, cuenta.password);
+      entrar(entrada.rol, entrada.perfil_id, entrada.nombre, entrada.correo);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo iniciar sesión.");
     } finally {
@@ -332,6 +358,25 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                   Entrar
                   <ArrowRight />
                 </Button>
+                <div className="space-y-2 rounded-xl border border-dashed border-border p-4">
+                  <p className="text-xs uppercase tracking-[0.15em] text-muted-foreground">
+                    Acceso rápido de demostración
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {(Object.keys(CUENTAS_DEMO) as RolDemo[]).map((rol) => (
+                      <Button
+                        key={rol}
+                        type="button"
+                        variant="outline"
+                        className="rounded-full"
+                        disabled={busy}
+                        onClick={() => void entrarComoDemo(rol)}
+                      >
+                        {CUENTAS_DEMO[rol].etiqueta}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
                 <p className="text-sm text-muted-foreground">
                   ¿Aún no tienes cuenta?{" "}
                   <Link to="/registro" className="text-primary">
