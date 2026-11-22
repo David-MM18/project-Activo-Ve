@@ -89,6 +89,7 @@ objeto completo en vez de sus campos) y 6 de `react-refresh/only-export-componen
 | `migrations/20261128_inventario_categoria.sql` | Categoría y unidades del inventario (piezas, metros, pulgadas, kilos). |
 | `migrations/20261129_documento_por_tipo.sql` | Cédula V/E para transportistas y RIF J/G para empresas. |
 | `migrations/20261130_perfil_instalacion.sql` | `obtener_perfil`, `actualizar_perfil`, instalación con contratista (`elegir_instalacion`) y recargo. |
+| `migrations/20261135_instalacion_solo_recargo.sql` | La instalación se cobra solo con el recargo (15 % del producto); el contratista no lleva precio. |
 | `migrations/20261131_pago_antes_envio.sql` | `preparar_pago`; el envío exige cobro pagado; la instalación queda fija al crear el cobro. |
 | `migrations/20261132_chat_en_vivo.sql` | Publica `mensajes_chat` en Realtime para que el chat se actualice sin recargar. |
 | `migrations/20261133_entrega_qr.sql` | Entrega con QR: `generar_codigo_entrega`, `confirmar_entrega`, `info_transportista_envio`. Tabla `codigos_entrega` sin acceso por REST. |
@@ -105,7 +106,7 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 `20261125_cuentas_y_filtros`, `20261126_perfiles_cobros`, `20261127_solo_coincidencias`,
 `20261128_inventario_categoria`, `20261129_documento_por_tipo`, `20261130_perfil_instalacion`,
 `20261131_pago_antes_envio`, `20261132_chat_en_vivo`, `20261133_entrega_qr`,
-`20261134_costos_favoritos_chat`.
+`20261134_costos_favoritos_chat`, `20261135_instalacion_solo_recargo`.
 
 ---
 
@@ -132,7 +133,8 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
    El chat (`ChatModal`) se actualiza en vivo: se suscribe a los INSERT de `mensajes_chat` con
    Supabase Realtime, y para eso la tabla debe estar en la publicación `supabase_realtime`.
 4. El taller responde con precio y plazo (`responderPresupuesto`) y ve lo que recibe después de
-   la comisión. Puede ofrecer **instalación con un contratista** (nombre, especialidad y precio).
+   la comisión. Puede ofrecer **instalación con un contratista** (nombre y especialidad). No lleva precio:
+   el cargo es el recargo de la plataforma.
 5. La planta decide si incluye la instalación (`elegir_instalacion`). Ya no se puede cambiar
    cuando existe el cobro.
 
@@ -140,8 +142,8 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 1. Con el presupuesto recibido, la planta pulsa **Pagar … para habilitar el envío**.
    `prepararPago` crea el cobro con el total y `pagarCobro` lo marca como pagado. El total es:
    - **Producto** (precio ofertado).
-   - **Instalación** con contratista, si la planta la incluye.
-   - **Recargo de la plataforma**: 15 % del precio del producto, solo si hay instalación.
+   - **Instalación con contratista**: sin precio propio. Si la planta la incluye, se cobra el
+     **recargo de la plataforma**: 15 % del precio del producto.
    - **Costo de envío**: tarifa base + tarifa por hora × (ida + vuelta) de la ruta más cercana al taller.
    - **IVA** 16 % sobre el subtotal.
 2. Solo con el cobro pagado se habilita **Aceptar e iniciar envío**. Antes, el botón dice
@@ -285,8 +287,8 @@ supabase secrets set GEMINI_API_KEY=... --yes
 - **Advertencias de lint.** Las 10 de dependencias de efectos se pueden resolver una por una.
 - **Accesos de demostración.** Quitar `src/lib/demo-accounts.ts`, la precarga de `Access.tsx` y el
   botón de `Sesion.tsx` antes de usar cuentas reales.
-- **Recargo del 15 %.** Se aplica sobre el precio del producto cuando hay instalación. Antes
-  era sobre la instalación; el cambio sigue la indicación de la demo y se ajusta en
-  `configuracion_plataforma` (`recargo_instalacion_pct`).
+- **Recargo del 15 %.** Es el único cargo por la instalación con contratista: 15 % del precio del
+  producto. El taller no pone precio al contratista. Se ajusta en `configuracion_plataforma`
+  (`recargo_instalacion_pct`).
 - **Costo de envío antes de pagar.** Se estima con la ruta más cercana al taller; el envío
   final usa el mismo transporte, pero la ruta por carretera se calcula al aceptar.

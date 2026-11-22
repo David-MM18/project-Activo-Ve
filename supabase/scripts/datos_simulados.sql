@@ -98,14 +98,14 @@ BEGIN
   -- El taller responde con precio, plazo e instalación con un contratista.
   UPDATE solicitudes_cotizacion
      SET estado = 'presupuesto_enviado', precio_ofertado_usd = 450, plazo_ofertado_hrs = 4,
-         instalacion_ofrecida = true, precio_instalacion_usd = 200,
+         instalacion_ofrecida = true, precio_instalacion_usd = NULL,
          contratista_nombre = 'Montajes Industriales Carabobo',
          contratista_especialidad = 'reductores y ejes',
          instalacion_solicitada = true
    WHERE id = v_sol;
   INSERT INTO mensajes_chat (solicitud_id, remitente_rol, remitente_nombre, contenido) VALUES
     (v_sol, 'vendedor', 'Metalmecánica Castillito C.A.',
-     'Presupuesto: $450 USD · 4 horas. Incluye instalación con Montajes Industriales Carabobo por $200 USD.'),
+     'Presupuesto: $450 USD · 4 horas. Ofrezco instalación con Montajes Industriales Carabobo; si la incluyes, se suma el recargo del producto.'),
     (v_sol, 'planta', 'Alimentos del Centro C.A.',
      '¿El acero sale hoy? Necesitamos la instalación antes del viernes.');
 

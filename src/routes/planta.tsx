@@ -637,12 +637,11 @@ function CobroResumen({
         />
         <span>
           Incluir instalación con <strong>{request.contratista_nombre}</strong>
-          {request.contratista_especialidad
-            ? ` (${request.contratista_especialidad})`
-            : ""} por {formatMoney(request.precio_instalacion_usd ?? 0, "USD")}
+          {request.contratista_especialidad ? ` (${request.contratista_especialidad})` : ""}.
           {recargoPct != null && (
             <span className="block text-xs text-muted-foreground">
-              La plataforma suma un recargo del {recargoPct} % sobre el precio del producto.
+              La instalación se cobra con el recargo de la plataforma del {recargoPct} % sobre el
+              precio del producto.
             </span>
           )}
         </span>
@@ -651,12 +650,11 @@ function CobroResumen({
 
   if (!cobro) {
     if (ivaPct == null) return <div className="space-y-3">{oferta}</div>;
-    const instalacion = request.instalacion_solicitada ? (request.precio_instalacion_usd ?? 0) : 0;
-    // El recargo de la plataforma es sobre el precio del producto.
+    // La instalación no tiene precio propio: el recargo de la plataforma es sobre el producto.
     const recargo = request.instalacion_solicitada
       ? request.precio_ofertado_usd * ((recargoPct ?? 0) / 100)
       : 0;
-    const subtotal = request.precio_ofertado_usd + instalacion + recargo;
+    const subtotal = request.precio_ofertado_usd + recargo;
     const total = subtotal * (1 + ivaPct / 100);
     return (
       <div className="space-y-3">
@@ -720,17 +718,13 @@ function CobroResumen({
         <span className="text-muted-foreground">Repuesto</span>
         <span>{formatMoney(request.precio_ofertado_usd, "USD")}</span>
       </div>
-      {cobro.instalacion_usd > 0 && (
-        <>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Instalación con contratista</span>
-            <span>{formatMoney(cobro.instalacion_usd, "USD")}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Recargo de la plataforma</span>
-            <span>{formatMoney(cobro.recargo_instalacion_usd, "USD")}</span>
-          </div>
-        </>
+      {cobro.recargo_instalacion_usd > 0 && (
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">
+            Instalación con contratista (recargo {recargoPct ?? 0} % del producto)
+          </span>
+          <span>{formatMoney(cobro.recargo_instalacion_usd, "USD")}</span>
+        </div>
       )}
       <div className="flex justify-between">
         <span className="text-muted-foreground">Costo de envío</span>

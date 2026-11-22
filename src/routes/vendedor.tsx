@@ -158,7 +158,6 @@ function SolicitudesInbox({
   const [conInstalacion, setConInstalacion] = useState(false);
   const [contratista, setContratista] = useState("");
   const [especialidad, setEspecialidad] = useState("");
-  const [precioInstalacion, setPrecioInstalacion] = useState("");
 
   async function load() {
     setLoading(true);
@@ -204,8 +203,8 @@ function SolicitudesInbox({
       setError("Indica un precio y un plazo mayores que cero.");
       return;
     }
-    if (conInstalacion && (!contratista.trim() || Number(precioInstalacion) <= 0)) {
-      setError("Indica el contratista y el precio de la instalación.");
+    if (conInstalacion && !contratista.trim()) {
+      setError("Indica el nombre del contratista que hará la instalación.");
       return;
     }
     setBusyId(request.id);
@@ -220,7 +219,6 @@ function SolicitudesInbox({
           ? {
               contratistaNombre: contratista.trim(),
               contratistaEspecialidad: especialidad.trim(),
-              precioUsd: Number(precioInstalacion),
             }
           : null,
       );
@@ -229,7 +227,6 @@ function SolicitudesInbox({
       setConInstalacion(false);
       setContratista("");
       setEspecialidad("");
-      setPrecioInstalacion("");
       await load();
       onRefresh();
     } catch (cause) {
@@ -360,17 +357,6 @@ function SolicitudesInbox({
                             className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
                           />
                         </label>
-                        <label className="block text-sm">
-                          Precio de instalación (USD)
-                          <input
-                            type="number"
-                            min="0.01"
-                            step="0.01"
-                            value={precioInstalacion}
-                            onChange={(e) => setPrecioInstalacion(e.target.value)}
-                            className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
-                          />
-                        </label>
                         <p className="text-xs text-muted-foreground sm:col-span-3">
                           La planta decide si la incluye. Si la incluye, la plataforma suma un
                           recargo del 15 % sobre el precio del producto, que paga la planta.
@@ -400,8 +386,7 @@ function SolicitudesInbox({
                   {request.instalacion_ofrecida && (
                     <span className="mt-1 block text-xs text-muted-foreground">
                       Instalación ofrecida con {request.contratista_nombre} (
-                      {request.contratista_especialidad || "sin especialidad indicada"}) por{" "}
-                      {formatMoney(request.precio_instalacion_usd ?? 0, "USD")}.
+                      {request.contratista_especialidad || "sin especialidad indicada"}).
                       {request.instalacion_solicitada
                         ? " La planta la incluyó."
                         : " Aún no la incluye la planta."}
@@ -686,23 +671,22 @@ function DesgloseCostos({
   ivaPct: number | null;
   recargoPct: number | null;
 }) {
+  // La instalación con contratista no tiene precio propio: se cobra con el recargo sobre el producto.
   const producto = request.precio_ofertado_usd ?? 0;
-  const instalacion = request.instalacion_solicitada ? (request.precio_instalacion_usd ?? 0) : 0;
   const recargo = cobro
     ? cobro.recargo_instalacion_usd
     : request.instalacion_solicitada
       ? producto * ((recargoPct ?? 0) / 100)
       : 0;
   const envio = cobro ? cobro.costo_envio_usd : 0;
-  const subtotal = producto + instalacion + recargo + envio;
+  const subtotal = producto + recargo + envio;
   const iva = cobro ? cobro.iva_usd : subtotal * ((ivaPct ?? 0) / 100);
   const total = cobro ? cobro.total_pagar_usd : subtotal + iva;
 
   const filas: [string, string][] = [["Producto", formatMoney(producto, "USD")]];
-  if (instalacion > 0) filas.push(["Instalación con contratista", formatMoney(instalacion, "USD")]);
   if (recargo > 0)
     filas.push([
-      `Recargo de la plataforma (${recargoPct ?? 0} % del producto)`,
+      `Instalación con contratista (recargo ${recargoPct ?? 0} % del producto)`,
       formatMoney(recargo, "USD"),
     ]);
   filas.push([

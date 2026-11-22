@@ -633,11 +633,13 @@ export async function enviarMensajeChat(
   return data as ChatMessage;
 }
 
-/** Datos de la instalación con contratista que ofrece el taller (opcional). */
+/**
+ * Instalación con contratista que ofrece el taller (opcional). No lleva precio: el cargo es el
+ * recargo de la plataforma sobre el producto, que paga la planta si la incluye.
+ */
 export interface OfertaInstalacion {
   contratistaNombre: string;
   contratistaEspecialidad: string;
-  precioUsd: number;
 }
 
 /**
@@ -663,13 +665,13 @@ export async function responderPresupuesto(
       instalacion_solicitada: false,
       contratista_nombre: instalacion?.contratistaNombre ?? null,
       contratista_especialidad: instalacion?.contratistaEspecialidad ?? null,
-      precio_instalacion_usd: instalacion?.precioUsd ?? null,
+      precio_instalacion_usd: null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", solicitudId);
   if (error) throw new Error(`No se pudo guardar el presupuesto: ${error.message}`);
   const texto = instalacion
-    ? `Presupuesto: $${precioUsd.toLocaleString("es-VE")} USD · ${plazoHoras} horas. Incluye instalación con ${instalacion.contratistaNombre} por $${instalacion.precioUsd.toLocaleString("es-VE")} USD (la plataforma suma un recargo).`
+    ? `Presupuesto: $${precioUsd.toLocaleString("es-VE")} USD · ${plazoHoras} horas. Ofrezco instalación con ${instalacion.contratistaNombre}; si la incluyes, la plataforma suma el recargo del producto.`
     : `Presupuesto: $${precioUsd.toLocaleString("es-VE")} USD. Tiempo estimado: ${plazoHoras} horas.`;
   await enviarMensajeChat(solicitudId, "vendedor", nombreVendedor, texto);
 }
