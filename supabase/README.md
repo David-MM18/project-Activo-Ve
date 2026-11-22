@@ -10,7 +10,8 @@ galpón pulmón y técnico certificado, y calcula el impacto económico.
 supabase/
 ├── migrations/
 │   ├── 20261121_init_schema.sql   # Tablas, índices, RLS, vistas y RPC
-│   └── 20261121_seed_demo.sql     # Semilla + reset reproducible
+│   ├── 20261121_seed_demo.sql     # Semilla + reset reproducible
+│   └── 20261123_marketplace_workflow.sql # Inventario, chat, solicitudes y envíos
 ├── functions/
 │   └── diagnostico-ia/
 │       ├── index.ts               # Bootstrap HTTP y manejo de errores
@@ -55,14 +56,14 @@ supabase/
 
 ### Responsabilidades
 
-| Capa | Responsabilidad | No debe conocer |
-|---|---|---|
-| `index.ts` | HTTP, auth del demo y composición | Reglas de matching |
-| `services/` | Orquestar el caso de uso | Detalles de HTTP o SQL |
-| `core/` | Matching y economía | Supabase o Gemini |
-| `ai/` | Prompt, Gemini y normalización | Persistencia |
-| `data/` | Consultas y RPC | Reglas de negocio |
-| `shared/` | Utilidades transversales | Dominio |
+| Capa        | Responsabilidad                   | No debe conocer        |
+| ----------- | --------------------------------- | ---------------------- |
+| `index.ts`  | HTTP, auth del demo y composición | Reglas de matching     |
+| `services/` | Orquestar el caso de uso          | Detalles de HTTP o SQL |
+| `core/`     | Matching y economía               | Supabase o Gemini      |
+| `ai/`       | Prompt, Gemini y normalización    | Persistencia           |
+| `data/`     | Consultas y RPC                   | Reglas de negocio      |
+| `shared/`   | Utilidades transversales          | Dominio                |
 
 Los barrels (`index.ts` por carpeta) concentran las exportaciones públicas y
 evitan imports profundos entre módulos. La regla de dependencia es:
@@ -90,6 +91,7 @@ Ejecutar en orden:
 
 1. `migrations/20261121_init_schema.sql`
 2. `migrations/20261121_seed_demo.sql`
+3. `migrations/20261123_marketplace_workflow.sql`
 
 Cada archivo se pega completo. El segundo crea la función
 `reset_demo_data()` y carga los datos iniciales.
@@ -105,13 +107,13 @@ supabase db push
 
 En **Project Settings → Edge Functions → Secrets**, configurar:
 
-| Secret | Obligatorio | Descripción |
-|---|---|---|
-| `GEMINI_API_KEY` | Sí | API key de Google AI Studio. |
-| `GEMINI_MODEL` | No | Default: `gemini-2.5-flash`. |
-| `DEMO_API_TOKEN` | No | Si se define, exige header `x-demo-token`. |
-| `ALLOWED_ORIGIN` | No | Default `*`; en producción usar el dominio del frontend. |
-| `IA_TIMEOUT_MS` | No | Default `18000`. |
+| Secret           | Obligatorio | Descripción                                              |
+| ---------------- | ----------- | -------------------------------------------------------- |
+| `GEMINI_API_KEY` | Sí          | API key de Google AI Studio.                             |
+| `GEMINI_MODEL`   | No          | Default: `gemini-3.1-flash-lite`.                        |
+| `DEMO_API_TOKEN` | No          | Si se define, exige header `x-demo-token`.               |
+| `ALLOWED_ORIGIN` | No          | Default `*`; en producción usar el dominio del frontend. |
+| `IA_TIMEOUT_MS`  | No          | Default `18000`.                                         |
 
 `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` los inyecta Supabase
 automáticamente. **No** hay que copiarlos al frontend.
@@ -257,13 +259,18 @@ una transacción:
 
 ## 7. Modelo de datos
 
-| Tabla | Track | Uso |
-|---|---|---|
-| `talleres` | Industria + Contratistas | Capacidad metalmecánica, materiales y tiempos. |
-| `fletes_retorno` | Logística | Espacio libre, ruta, ETA, tarifa regular y de retorno. |
-| `galpones_pulmon` | Bienes Raíces | Cross-docking, consolidación y resguardo. |
-| `tecnicos_certificados` | RRHH / Capacitación | Disponibilidad y certificaciones. |
-| `ordenes_criticas` | Operación unificada | Orden, diagnóstico IA y matching. |
+| Tabla                    | Track                          | Uso                                                                    |
+| ------------------------ | ------------------------------ | ---------------------------------------------------------------------- |
+| `talleres`               | Industria + Contratistas       | Capacidad metalmecánica, materiales y tiempos.                         |
+| `fletes_retorno`         | Logística / transporte         | Espacio libre, ruta, ETA y tarifas. Se relaciona con órdenes y envíos. |
+| `plantas`                | Planta compradora              | Dirección, coordenadas y contacto de la planta.                        |
+| `inventario_talleres`    | Vendedor                       | Stock sembrado por taller, producto, cantidad y precio.                |
+| `solicitudes_cotizacion` | Planta ↔ vendedor              | Solicitud persistida y estado del presupuesto.                         |
+| `mensajes_chat`          | Planta ↔ vendedor              | Mensajes persistidos por solicitud.                                    |
+| `envios`                 | Planta ↔ vendedor ↔ transporte | Ruta OSRM, coordenadas y simulación del envío.                         |
+| `galpones_pulmon`        | Bienes Raíces                  | Cross-docking, consolidación y resguardo.                              |
+| `tecnicos_certificados`  | RRHH / Capacitación            | Disponibilidad y certificaciones.                                      |
+| `ordenes_criticas`       | Operación unificada            | Orden, diagnóstico IA y matching.                                      |
 
 Vistas:
 

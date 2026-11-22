@@ -1,361 +1,769 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
-import { Shell, PageTitle, Kpi, Card, Pills, PriorityBadge, SlaBar, Avatars, ActionZone } from "@/components/av/ui";
-import { orders, expressResults, fabResults, providers as mockProviders, type Provider } from "@/lib/data";
-import { cn } from "@/lib/utils";
-import { Tracking } from "@/components/av/Tracking";
-import { MultiPills, type Urgency } from "@/components/av/WorkshopSearch";
-import { formatMoney, sampleRate } from "@/lib/currency";
-import { Payment } from "@/components/av/Payment";
-import { Button } from "@/components/ui/button";
-import { LoaderCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRight, LoaderCircle, MapPin, PackageSearch, RefreshCw } from "lucide-react";
+import { ActionZone, Card, Kpi, PageTitle, Pills, Shell } from "@/components/av/ui";
+import { ChatModal } from "@/components/av/ChatModal";
 import { DeliveryConfirmation } from "@/components/av/DeliveryConfirmation";
+import { LocationPicker } from "@/components/av/LocationPicker";
+import { ProviderResults, type QuoteRequestCreated } from "@/components/av/ProviderResults";
+import { Tracking } from "@/components/av/Tracking";
+import { Button } from "@/components/ui/button";
 import { useDeliverySession } from "@/components/av/DeliverySession";
 import {
+  aceptarPresupuestoYCrearEnvio,
+  buscarProveedores,
+  crearSolicitudPresupuesto,
+  diagnoseCriticalOrder,
+  fetchFletes,
   fetchOrdenesOperativas,
-  fetchTalleres,
+  fetchPlantaDemo,
+  fetchSolicitudesCotizacion,
   isSupabaseConfigured,
+  type DiagnosticoResultado,
+  type FleteRow,
   type OrdenOperativa,
-  type TallerRow,
+  type PlantaRow,
+  type SolicitudCotizacion,
 } from "@/lib/api";
-import { ChatModal } from "@/components/av/ChatModal";
-import { ProviderResults } from "@/components/av/ProviderResults";
+import type { Provider } from "@/lib/data";
+import { formatMoney } from "@/lib/currency";
+import { fetchRoute, formatDistance, formatDuration } from "@/lib/routing";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/planta")({
-  head: () => ({ meta: [
-    { title: "Planta · activo-ve" }, { name: "description", content: "Órdenes críticas, chat con talleres y resultados Express o Fabricación." },
-    { property: "og:title", content: "Planta · activo-ve" }, { property: "og:description", content: "Órdenes críticas, chat con talleres y resultados Express o Fabricación." },
-    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" },
-  ] }),
+  head: () => ({
+    meta: [
+      { title: "Planta · activo-ve" },
+      {
+        name: "description",
+        content:
+          "Solicita disponibilidad y presupuesto, conversa con proveedores y da seguimiento a envíos.",
+      },
+      { property: "og:title", content: "Planta · activo-ve" },
+      {
+        property: "og:description",
+        content: "Órdenes, solicitudes y seguimiento de envíos de tu planta.",
+      },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
   component: Planta,
 });
 
-const tabs = ["Órdenes activas", "Seguimiento", "Nueva orden crítica"] as const;
-const steps = ["Chat", "Presupuesto", "Factura", "Pago"] as const;
+const tabs = ["Órdenes", "Solicitudes", "Seguimiento", "Nueva solicitud"] as const;
+type PlantTab = (typeof tabs)[number];
 
 function Planta() {
   const { journey } = useDeliverySession();
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Órdenes activas");
-  const [sel, setSel] = useState(orders[0]?.id ?? "");
-  const [step, setStep] = useState(0);
-  const [reales, setReales] = useState<OrdenOperativa[] | null>(null);
-  const o = orders.find((x) => x.id === sel);
+  const [tab, setTab] = useState<PlantTab>("Órdenes");
+  const [orders, setOrders] = useState<OrdenOperativa[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return;
     let cancelled = false;
+    setLoading(true);
+    setLoadError("");
+    if (!isSupabaseConfigured) {
+      setOrders([]);
+      setLoading(false);
+      setLoadError("Conecta Supabase en .env para consultar las órdenes guardadas.");
+      return;
+    }
     fetchOrdenesOperativas()
-      .then((rows) => { if (!cancelled) setReales(rows); })
-      .catch(() => { if (!cancelled) setReales([]); });
-    return () => { cancelled = true; };
-  }, []);
+      .then((rows) => {
+        if (!cancelled) setOrders(rows);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled)
+          setLoadError(
+            error instanceof Error ? error.message : "No se pudieron cargar las órdenes.",
+          );
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reload]);
 
-  const hayReales = (reales?.length ?? 0) > 0;
-  if (!o) return null;
+  const openOrders = orders.filter((order) => order.estado !== "completada").length;
+  const inTransit = orders.filter(
+    (order) => order.flete_codigo && order.estado === "en_proceso",
+  ).length;
+
+  function refreshOrders(nextTab?: PlantTab) {
+    setReload((value) => value + 1);
+    if (nextTab) setTab(nextTab);
+  }
+
   return (
     <Shell>
       <PageTitle kicker="Alimentos del Centro · Zona Industrial Valencia" title="Panel de planta" />
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
-        <Kpi label="Órdenes activas" value="4" hint="1 crítica en curso" bar={40} />
-        <Kpi label="Tiempo medio de respuesta" value="23 min" hint="Desde la falla al match" bar={80} tone="mint" />
-        <Kpi label="Órdenes cerca del límite" value="1" hint="OC-2030 al 83% del tiempo" bar={83} tone="amber" />
+
+      <div className="mb-7 grid gap-4 md:grid-cols-3">
+        <Kpi
+          label="Órdenes abiertas"
+          value={loading ? "…" : String(openOrders)}
+          hint="Datos guardados en Supabase"
+          bar={openOrders ? 65 : 0}
+        />
+        <Kpi
+          label="Solicitudes en curso"
+          value={
+            loading ? "…" : String(orders.filter((order) => order.estado === "en_proceso").length)
+          }
+          hint="Relacionadas con taller y transporte"
+          bar={45}
+          tone="mint"
+        />
+        <Kpi
+          label="Envíos asignados"
+          value={loading ? "…" : String(inTransit)}
+          hint="Seguimiento en la pestaña Envíos"
+          bar={inTransit ? 55 : 0}
+          tone="amber"
+        />
       </div>
+
       <Pills options={tabs} value={tab} onChange={setTab} />
-      {tab === "Nueva orden crítica" ? <NewOrder /> : tab === "Seguimiento" ? null : hayReales ? (
-        <OrdenesOperativas reales={reales ?? []} />
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
-          <div className="space-y-3">
-            {orders.map((x) => (
-              <button key={x.id} onClick={() => setSel(x.id)} className={cn("w-full rounded-3xl bg-card p-4 text-left transition", sel === x.id && "ring-2 ring-primary")}>
-                <div className="flex items-center justify-between"><span className="text-xs text-muted-foreground">{x.id} · {x.type}</span><PriorityBadge p={x.priority} /></div>
-                <p className="mt-2 font-semibold">{x.title}</p>
-                <div className="mt-3"><SlaBar elapsed={x.elapsedHours} total={x.slaHours} /></div>
-              </button>
-            ))}
-          </div>
-          <div className="space-y-6">
-            <Card>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><p className="text-xs text-muted-foreground">{o.id} · {o.status}</p><h2 className="font-display text-2xl font-bold">{o.title}</h2></div>
-                <div className="flex items-center gap-3"><span className="rounded-full border border-border px-3 py-1 text-xs">{o.urgency}</span><PriorityBadge p={o.priority} /><Avatars people={o.people} /></div>
-              </div>
-              <p className="mt-3 text-sm text-muted-foreground">{o.detail}</p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <Stat l="Severidad" v={o.priority === "critica" ? "Línea detenida" : o.priority === "alta" ? "Riesgo de parada" : "Preventivo"} />
-                <Stat l="Tiempo estipulado" v={`${o.slaHours} h`} />
-                <Stat l="Restante" v={`${o.slaHours - o.elapsedHours} h`} />
-              </div>
-            </Card>
-            <div className="grid gap-4 md:grid-cols-2">
-              <Results title="Express · tienen la pieza cerca" tone="primary" items={expressResults.map((r) => ({ n: r.name, a: `${r.distance} · ${r.stock}`, b: `Llega en ${r.eta}`, r: r.rating }))} />
-              <Results title="Fabricación · la pueden construir" tone="mint" items={fabResults.map((r) => ({ n: r.name, a: `${r.distance} · ${r.capacity}`, b: `Listo en ${r.eta}`, r: r.rating }))} />
+
+      {tab === "Nueva solicitud" && (
+        <NuevaSolicitud onCreated={() => refreshOrders("Solicitudes")} />
+      )}
+      {tab === "Órdenes" && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-bold">Órdenes de tu planta</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Los datos y proveedores vienen de la base de datos.
+              </p>
             </div>
-            <Card key={`${sel}-${step}`}>
-              <div className="mb-4 flex flex-wrap gap-2">
-                {steps.map((s, i) => (
-                  <button key={s} onClick={() => setStep(i)} className={cn("rounded-full px-3 py-1 text-xs font-semibold", i === step ? "bg-primary text-primary-foreground" : i < step ? "bg-secondary" : "border border-border text-muted-foreground")}>{i + 1}. {s}</button>
-                ))}
-              </div>
-              {step === 0 && <ChatModal />}
-              {step === 1 && <Quote onNext={() => setStep(2)} />}
-              {step === 2 && <Invoice onNext={() => setStep(3)} />}
-              {step === 3 && <Payment orderId={o.id} />}
-            </Card>
+            <Button variant="outline" onClick={() => refreshOrders()} disabled={loading}>
+              {loading ? <LoaderCircle className="av-spin" /> : <RefreshCw />}
+              Actualizar
+            </Button>
           </div>
+          {loadError ? (
+            <ErrorCard message={loadError} />
+          ) : loading ? (
+            <LoadingCard label="Cargando órdenes…" />
+          ) : orders.length === 0 ? (
+            <EmptyState
+              title="Todavía no hay órdenes"
+              detail="Crea una solicitud para consultar el inventario y los talleres disponibles."
+              onAction={() => setTab("Nueva solicitud")}
+            />
+          ) : (
+            <OrdenesOperativas rows={orders} />
+          )}
+        </section>
+      )}
+      {tab === "Solicitudes" && <SolicitudesPlanta onShipmentCreated={() => refreshOrders()} />}
+      {tab === "Seguimiento" && (
+        <div className="space-y-6">
+          <section>
+            <h2 className="mb-3 font-display text-xl font-bold">Confirmación de entrega</h2>
+            {journey.active ? (
+              <div className="max-w-lg space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {journey.active.id} · {journey.active.from} → {journey.active.to}
+                </p>
+                <DeliveryConfirmation route={journey.active} role="comprador" canComplete />
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                La confirmación QR de demo está disponible cuando un conductor inicia una entrega.
+              </p>
+            )}
+          </section>
+          <Tracking role="comprador" />
         </div>
       )}
-      {tab === "Seguimiento" && <>
-        <section className="mb-6 border-b border-border pb-5">
-          <h2 className="mb-3 font-display text-xl font-bold">Confirmar recepción por QR</h2>
-          {journey.active ? <div className="max-w-lg space-y-3"><p className="text-sm text-muted-foreground">{journey.active.id} · {journey.active.from} → {journey.active.to} · Entrega de ejemplo</p><DeliveryConfirmation route={journey.active} role="comprador" canComplete /></div> : <p className="text-sm text-muted-foreground">Sin entregas pendientes de recepción.</p>}
-          {journey.proofs.map((proof) => <p key={proof.routeId} role="status" className="mt-3 text-sm text-mint">{proof.routeId} · Recepción confirmada por {proof.receiver} · Firma simulada</p>)}
-        </section>
-        <Tracking role="comprador" />
-      </>}
-      <ActionZone title="Requiere tu acción">
-        <div className="grid gap-3 md:grid-cols-3">
-          <Todo t="Aprobar presupuesto" d="Tornería H. Pérez · $420 (Bs a tasa del día) · 18 h" />
-          <Todo t="Confirmar pago" d="Factura F-0098 pendiente" />
-          <Todo t="Recibir en planta" d="OC-2039 llega en 2 h" />
-        </div>
-      </ActionZone>
     </Shell>
   );
 }
 
-function Stat({ l, v }: { l: string; v: string }) {
-  return <div className="rounded-2xl bg-muted p-3"><p className="text-xs text-muted-foreground">{l}</p><p className="font-display text-lg font-bold">{v}</p></div>;
-}
-function Todo({ t, d }: { t: string; d: string }) {
-  return <div className="rounded-2xl bg-inverse-muted p-4"><p className="font-semibold">{t}</p><p className="text-sm opacity-60">{d}</p><button className="mt-3 rounded-full bg-inverse-foreground px-4 py-1.5 text-xs font-semibold text-inverse">Resolver</button></div>;
-}
-function Results({ title, items, tone }: { title: string; tone: "primary" | "mint"; items: { n: string; a: string; b: string; r: number }[] }) {
-  return (
-    <Card>
-      <p className={cn("mb-3 text-sm font-semibold", tone === "primary" ? "text-primary" : "text-mint")}>{title}</p>
-      <div className="space-y-2">
-        {items.map((i) => (
-          <div key={i.n} className="rounded-2xl bg-muted p-3">
-            <div className="flex justify-between"><p className="font-semibold">{i.n}</p><span className="text-xs text-muted-foreground">★ {i.r}</span></div>
-            <p className="text-xs text-muted-foreground">{i.a}</p>
-            <div className="mt-2 flex items-center justify-between"><span className="text-sm font-semibold">{i.b}</span><button className="rounded-full bg-foreground px-3 py-1 text-xs font-semibold text-background">Abrir chat</button></div>
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
-function CurrencyToggle({ cur, setCur }: { cur: "USD" | "Bs"; setCur: (c: "USD" | "Bs") => void }) {
-  return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span>{sampleRate.source} · {sampleRate.date}: Bs {sampleRate.bsPerUsd} por $</span>
-      <div className="flex gap-1 rounded-full bg-muted p-1">{(["USD", "Bs"] as const).map((c) => (
-        <button key={c} onClick={() => setCur(c)} className={cn("rounded-full px-3 py-0.5 font-semibold", cur === c ? "bg-primary text-primary-foreground" : "")}>{c}</button>))}</div>
-    </div>
-  );
-}
-function Quote({ onNext }: { onNext: () => void }) {
-  const [cur, setCur] = useState<"USD" | "Bs">("USD");
-  return (<><CurrencyToggle cur={cur} setCur={setCur} />
-    <div className="grid gap-3 sm:grid-cols-3">
-      <Stat l="Lo hago por" v={formatMoney(420, cur)} /><Stat l="Listo en" v="18 horas" /><Stat l="Incluye" v="Flete retorno" />
-      <button onClick={onNext} className="rounded-full bg-primary py-2 text-sm font-semibold text-primary-foreground sm:col-span-3">Aceptar y generar factura</button>
-    </div></>
-  );
-}
-function Invoice({ onNext }: { onNext: () => void }) {
-  const [cur, setCur] = useState<"USD" | "Bs">("USD");
-  return (
-    <div className="space-y-2 text-sm"><CurrencyToggle cur={cur} setCur={setCur} />
-      <div className="flex justify-between"><span className="text-muted-foreground">Factura</span><span>F-0098</span></div>
-      <div className="flex justify-between"><span className="text-muted-foreground">Fabricación eje 4140</span><span>{formatMoney(380, cur)}</span></div>
-      <div className="flex justify-between"><span className="text-muted-foreground">Flete de retorno (50%)</span><span>{formatMoney(40, cur)}</span></div>
-      <div className="flex justify-between border-t border-border pt-2 font-display text-lg font-bold"><span>Total</span><span>{formatMoney(420, cur)}</span></div>
-      <Button onClick={onNext} className="mt-2 w-full rounded-full">Elegir método de pago</Button>
-    </div>
-  );
-}
-function tallerToProvider(t: TallerRow): Provider {
-  const skills = [t.procesos.slice(0, 2).join(" · "), t.materiales_maneja.slice(0, 2).join(" · ")]
-    .filter(Boolean)
-    .join(" · ");
-  return {
-    id: `taller-${t.id}`,
-    name: t.nombre,
-    zone: t.zona_industrial,
-    distance: "—",
-    eta: `${t.tiempo_fabricacion_hrs} h`,
-    kind: "fabricacion",
-    detail: skills || "Fabricación a medida",
-    priceUsd: t.tarifa_estimada_usd,
-    rating: 4.7, // demo: los talleres no tienen rating en el schema
-  };
-}
-
-/** Órdenes reales de la base (v_ordenes_operativas) con sus relaciones. */
-function OrdenesOperativas({ reales }: { reales: OrdenOperativa[] }) {
-  const [selId, setSelId] = useState(reales[0]?.id ?? "");
-  const o = reales.find((r) => r.id === selId) ?? reales[0];
-  if (!o) return null;
-
-  return (
-    <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
-      <div className="space-y-3">
-        {reales.map((r) => (
-          <button key={r.id} onClick={() => setSelId(r.id)} className={cn("w-full rounded-3xl bg-card p-4 text-left transition", selId === r.id && "ring-2 ring-primary")}>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">{r.codigo_orden}</span>
-              <EstadoBadge estado={r.estado} />
-            </div>
-            <p className="mt-2 line-clamp-2 text-sm font-semibold">{r.descripcion_falla}</p>
-            <p className="mt-2 text-xs text-muted-foreground">{r.planta_nombre}</p>
-          </button>
-        ))}
-      </div>
-
-      <div className="space-y-6">
-        <Card>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs text-muted-foreground">{o.codigo_orden} · {o.estado}</p>
-              <h2 className="font-display text-2xl font-bold">{o.planta_nombre}</h2>
-            </div>
-            <span className="rounded-full border border-border px-3 py-1 text-xs">{o.ubicacion_planta}</span>
-          </div>
-          <p className="mt-3 text-sm text-muted-foreground">{o.descripcion_falla}</p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <Stat l="Costo de parada" v={`${formatMoney(o.costo_parada_hora_usd, "USD")}/h`} />
-            <Stat l="Parada base" v={`${o.horas_parada_evitadas} h`} />
-            <Stat l="Ciclo total" v={o.tiempo_total_ciclo_hrs != null ? `${o.tiempo_total_ciclo_hrs} h` : "—"} />
-          </div>
-        </Card>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <RelacionCard
-            title="Taller"
-            tone="primary"
-            value={o.taller_nombre ?? "Sin asignar"}
-            detail={o.taller_zona ? `${o.taller_zona} · ${o.taller_tiempo_hrs ?? 0} h · ${formatMoney(o.taller_tarifa_usd ?? 0, "USD")}` : undefined}
-          />
-          <RelacionCard
-            title="Flete de retorno"
-            tone="mint"
-            value={o.flete_codigo ?? "Sin asignar"}
-            detail={o.flete_ruta ? `${o.flete_ruta} · ida ${o.flete_eta_ida_taller_hrs ?? 0} h · retorno ${o.flete_eta_retorno_empresa_hrs ?? 0} h` : undefined}
-          />
-          <RelacionCard
-            title="Técnico"
-            tone="amber"
-            value={o.tecnico_nombre ?? "Sin asignar"}
-            detail={o.tecnico_especialidad ?? undefined}
-          />
-        </div>
-
-        <Card>
-          <p className="mb-3 text-sm font-semibold text-primary">Economía del ciclo</p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Stat l="Parada evitada" v={o.valor_parada_evitada_usd != null ? formatMoney(o.valor_parada_evitada_usd, "USD") : "—"} />
-            <Stat l="Costo logística (Uber)" v={o.costo_logistica_usd != null ? formatMoney(o.costo_logistica_usd, "USD") : "—"} />
-            <Stat l="Costo fabricación" v={o.costo_fabricacion_usd != null ? formatMoney(o.costo_fabricacion_usd, "USD") : "—"} />
-          </div>
-          {o.impacto_neto_usd != null && (
-            <div className="mt-4 flex items-center justify-between rounded-2xl bg-muted p-4">
-              <span className="text-sm text-muted-foreground">Impacto neto</span>
-              <span className="font-display text-2xl font-bold text-primary">{formatMoney(o.impacto_neto_usd, "USD")}</span>
-            </div>
-          )}
-        </Card>
-      </div>
-    </div>
-  );
-}
-
-function EstadoBadge({ estado }: { estado: string }) {
-  const c = estado === "abierta" ? "bg-amber text-primary-foreground" : estado === "en_proceso" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground";
-  return <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", c)}>{estado.replace("_", " ")}</span>;
-}
-
-function RelacionCard({ title, tone, value, detail }: { title: string; tone: "primary" | "mint" | "amber"; value: string; detail?: string | undefined }) {
-  return (
-    <Card>
-      <p className={cn("text-sm font-semibold", tone === "primary" ? "text-primary" : tone === "mint" ? "text-mint" : "text-amber")}>{title}</p>
-      <p className="mt-2 font-display text-lg font-bold">{value}</p>
-      {detail && <p className="mt-1 text-xs text-muted-foreground">{detail}</p>}
-    </Card>
-  );
-}
-
-function NewOrder() {
-  const [urg, setUrg] = useState<Urgency[]>(["Express"]);
-  const [q, setQ] = useState("");
+function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
+  const [plant, setPlant] = useState<PlantaRow | null>(null);
+  const [description, setDescription] = useState("");
+  const [urgency, setUrgency] = useState("express");
+  const [severity, setSeverity] = useState("critica");
+  const [deadline, setDeadline] = useState("18");
+  const [address, setAddress] = useState("");
+  const [point, setPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [analysis, setAnalysis] = useState<DiagnosticoResultado | null>(null);
   const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [providerList, setProviderList] = useState<Provider[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const [error, setError] = useState("");
+  const [searched, setSearched] = useState(false);
 
-  async function handleSearch() {
-    setLoading(true);
-    setErr(null);
-    setProviderList([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchPlantaDemo()
+      .then((row) => {
+        if (cancelled || !row) return;
+        setPlant(row);
+        setAddress(row.direccion);
+        if (row.latitud != null && row.longitud != null) {
+          setPoint({ lat: row.latitud, lng: row.longitud });
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled)
+          setError(cause instanceof Error ? cause.message : "No se pudo cargar la planta.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-    if (isSupabaseConfigured) {
-      try {
-        const talleres = await fetchTalleres();
-        setProviderList([
-          ...mockProviders.filter((p) => p.kind === "express"),
-          ...talleres.map(tallerToProvider),
-        ]);
-      } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
-        setProviderList(mockProviders);
-      } finally {
-        setLoading(false);
-      }
+  async function search() {
+    if (!description.trim()) {
+      setError("Describe el repuesto o la falla para buscar proveedores.");
       return;
     }
-
-    timer.current = setTimeout(() => {
-      setProviderList(mockProviders);
+    setLoading(true);
+    setError("");
+    setProviders([]);
+    setAnalysis(null);
+    setSearched(false);
+    try {
+      const [result, found] = await Promise.all([
+        diagnoseCriticalOrder({
+          descripcion_falla: description.trim(),
+          planta_nombre: plant?.nombre ?? "Alimentos del Centro C.A.",
+          ubicacion_planta: address || plant?.direccion || "Valencia",
+          costo_parada_hora_usd: 1500,
+          horas_parada_evitadas: Number(deadline) || 48,
+          persistir: false,
+        }),
+        buscarProveedores(description),
+      ]);
+      setAnalysis(result);
+      setProviders(found);
+      setSearched(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo realizar la búsqueda.");
+    } finally {
       setLoading(false);
-    }, 650);
+    }
   }
 
+  async function requestQuote(provider: Provider): Promise<QuoteRequestCreated> {
+    if (!plant) throw new Error("La planta no está registrada en Supabase.");
+    if (!point)
+      throw new Error("Marca la ubicación de entrega en el mapa antes de enviar la solicitud.");
+    const created = await crearSolicitudPresupuesto({
+      plantaId: plant.id,
+      tallerId: provider.tallerId,
+      inventarioId: provider.inventarioId ?? null,
+      descripcion: description,
+      tipoProveedor: provider.kind === "express" ? "stock" : "fabricacion",
+      urgencia: urgency,
+      severidad: severity,
+      plazoMaximoHoras: Number(deadline) || 48,
+      plantaLatitud: point.lat,
+      plantaLongitud: point.lng,
+      ubicacionPlanta: address || plant.direccion,
+    });
+    onCreated();
+    return {
+      solicitudId: created.solicitud_id,
+      orderCode: created.codigo_orden,
+      sellerName: created.taller_nombre,
+      avisoEstado: created.aviso_estado,
+    };
+  }
+
+  const urgencyChoices: { value: string; label: string }[] = [
+    { value: "express", label: "Lo antes posible" },
+    { value: "tiempo", label: "Según plazo" },
+    { value: "disponibilidad", label: "Priorizar stock" },
+  ];
+
   return (
-    <div className="space-y-4">
-      <Card className="max-w-3xl">
-        <div className="grid gap-4 md:grid-cols-2">
-          <label className="block text-sm"><span className="text-muted-foreground">¿Qué falló?</span>
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ej. eje del reductor, línea 3" className="mt-1 w-full rounded-2xl bg-muted px-4 py-2.5 outline-none focus:ring-2 focus:ring-primary" /></label>
-          <Field l="Tipo" p="Repuesto / Fabricación / Insumo" />
-          <Field l="Severidad" p="Línea detenida" />
-          <Field l="Tiempo máximo aceptable" p="18 horas" />
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div>
+        <h2 className="font-display text-2xl font-bold">Nueva solicitud de repuesto</h2>
+        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+          Describe lo que necesitas. Revisaremos el inventario y la capacidad de fabricación
+          registrados en Supabase.
+        </p>
+      </div>
+
+      <Card className="space-y-6">
+        <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr]">
+          <div className="space-y-4">
+            <label className="block text-sm font-medium">
+              Repuesto o falla
+              <textarea
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="Ej. eje sinfín para reductor, acero AISI 4140…"
+                rows={4}
+                className="mt-2 w-full resize-y rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+              />
+            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block text-sm">
+                Prioridad
+                <select
+                  value={severity}
+                  onChange={(event) => setSeverity(event.target.value)}
+                  className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
+                >
+                  <option value="critica">Crítica</option>
+                  <option value="alta">Alta</option>
+                  <option value="media">Normal</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                Tiempo máximo
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    value={deadline}
+                    onChange={(event) => setDeadline(event.target.value)}
+                    className="w-full min-w-0 rounded-xl border border-input bg-background px-3 py-2.5"
+                  />
+                  <span className="text-muted-foreground">horas</span>
+                </div>
+              </label>
+            </div>
+            <div>
+              <p className="mb-2 text-sm font-medium">Urgencia</p>
+              <div className="flex flex-wrap gap-2">
+                {urgencyChoices.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={urgency === value}
+                    onClick={() => setUrgency(value)}
+                    className={cn(
+                      "rounded-full border px-4 py-2 text-sm",
+                      urgency === value
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <label className="block text-sm font-medium">
+              Dirección de entrega
+              <input
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="Ciudad, zona, calle o referencia"
+                className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5"
+              />
+            </label>
+            <div>
+              <p className="mb-2 text-sm font-medium">Ubicación en el mapa</p>
+              <p className="mb-2 text-xs text-muted-foreground">
+                Toca o arrastra el marcador hasta el punto exacto de entrega.
+              </p>
+              <LocationPicker point={point} onChange={setPoint} />
+            </div>
+          </div>
         </div>
-        <p className="mb-2 mt-5 text-sm text-muted-foreground">Urgencia (puedes elegir varias)</p>
-        <div className="mb-5"><MultiPills value={urg} onChange={setUrg} /></div>
-        <Button disabled={loading} onClick={handleSearch} className="rounded-full" size="lg">
-          {loading && <LoaderCircle className="av-spin" />}
-          {loading ? "Consultando…" : "Buscar proveedores"}
-        </Button>
-      </Card>
-      {loading && <div role="status" aria-label="Consultando" className="grid gap-3 md:grid-cols-2">{[1, 2].map((n) => <div key={n} className="av-skeleton h-36 rounded-lg bg-muted" />)}</div>}
-      {err && <Card className="max-w-3xl"><p className="text-sm font-semibold text-amber">No se pudo consultar</p><p className="mt-1 text-xs text-muted-foreground">{err}</p></Card>}
-      {providerList.length > 0 ? (
-        <div className="av-enter">
-          <ProviderResults providers={providerList} />
-        </div>
-      ) : (
-        !loading && !err && (
-          <p className="text-sm text-muted-foreground">
-            Escribe la falla y pulsa "Buscar proveedores" para ver quién tiene la pieza y quién la fabrica.
+
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-amber/30 bg-amber/10 p-3 text-sm text-amber"
+          >
+            {error}
           </p>
-        )
+        )}
+        <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-muted-foreground">
+            La búsqueda no guarda una orden. La orden se crea al solicitar chat y presupuesto a un
+            proveedor.
+          </p>
+          <Button
+            type="button"
+            size="lg"
+            className="rounded-full"
+            disabled={loading || !isSupabaseConfigured}
+            onClick={() => void search()}
+          >
+            {loading ? <LoaderCircle className="av-spin" /> : <PackageSearch />}
+            {loading ? "Analizando inventario…" : "Buscar proveedores"}
+          </Button>
+        </div>
+      </Card>
+
+      {loading && <LoadingCard label="Analizando la solicitud y consultando proveedores…" />}
+      {analysis && (
+        <Card className="border-primary/20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold">Análisis de la solicitud</p>
+            <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+              {analysis.origen === "gemini" ? "Análisis Gemini" : "Coincidencia por datos técnicos"}
+            </span>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            {analysis.recomendacion.diagnostico.resumen}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Prioridad detectada:{" "}
+            {analysis.recomendacion.diagnostico.severidad === "critica"
+              ? "Crítica"
+              : analysis.recomendacion.diagnostico.severidad === "alta"
+                ? "Alta"
+                : "Normal"}
+          </p>
+        </Card>
+      )}
+
+      {searched && providers.length > 0 && (
+        <div className="space-y-4">
+          <div>
+            <h3 className="font-display text-xl font-bold">Proveedores disponibles</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {providers.length} coincidencias encontradas en el inventario y talleres guardados.
+            </p>
+          </div>
+          <ProviderResults providers={providers} onRequest={requestQuote} />
+        </div>
+      )}
+      {searched && providers.length === 0 && (
+        <EmptyState
+          title="No encontramos coincidencias"
+          detail="Prueba describir el material, la pieza o el proceso de fabricación con más detalle."
+        />
       )}
     </div>
   );
 }
 
-function Field({ l, p }: { l: string; p: string }) {
-  return <label className="block text-sm"><span className="text-muted-foreground">{l}</span><input placeholder={p} className="mt-1 w-full rounded-2xl bg-muted px-4 py-2.5 outline-none focus:ring-2 focus:ring-primary" /></label>;
+function OrdenesOperativas({ rows }: { rows: OrdenOperativa[] }) {
+  const [selectedId, setSelectedId] = useState(rows[0]?.id ?? "");
+  const selected = rows.find((row) => row.id === selectedId) ?? rows[0];
+  if (!selected) return null;
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
+      <div className="space-y-3">
+        {rows.map((row) => (
+          <button
+            key={row.id}
+            type="button"
+            onClick={() => setSelectedId(row.id)}
+            className={cn(
+              "w-full rounded-2xl border border-border bg-card p-4 text-left transition",
+              selected.id === row.id && "border-primary ring-1 ring-primary",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">{row.codigo_orden}</span>
+              <StatusBadge status={row.estado} />
+            </div>
+            <p className="mt-2 line-clamp-2 text-sm font-semibold">{row.descripcion_falla}</p>
+            <p className="mt-2 text-xs text-muted-foreground">{row.planta_nombre}</p>
+          </button>
+        ))}
+      </div>
+
+      <div className="min-w-0 space-y-5">
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">{selected.codigo_orden}</p>
+              <h3 className="mt-1 font-display text-xl font-bold">{selected.planta_nombre}</h3>
+            </div>
+            <StatusBadge status={selected.estado} />
+          </div>
+          <p className="mt-4 break-words text-sm leading-relaxed text-muted-foreground">
+            {selected.descripcion_falla}
+          </p>
+          <div className="mt-5 grid gap-3 sm:grid-cols-3">
+            <Metric label="Entrega" value={selected.ubicacion_planta} />
+            <Metric
+              label="Prioridad"
+              value={
+                selected.severidad === "critica"
+                  ? "Crítica"
+                  : selected.severidad === "alta"
+                    ? "Alta"
+                    : "Normal"
+              }
+            />
+            <Metric label="Plazo máximo" value={`${selected.plazo_maximo_hrs} h`} />
+          </div>
+        </Card>
+        <div className="grid gap-4 md:grid-cols-3">
+          <Relation
+            title="Proveedor"
+            value={selected.taller_nombre ?? "Pendiente de aceptación"}
+            detail={selected.taller_zona ?? "La planta aún no aceptó un presupuesto."}
+          />
+          <Relation
+            title="Transporte"
+            value={selected.flete_codigo ?? "Pendiente"}
+            detail={selected.flete_ruta ?? "Se asigna al aceptar presupuesto e iniciar envío."}
+          />
+          <Relation
+            title="Técnico"
+            value={selected.tecnico_nombre ?? "No asignado"}
+            detail={selected.tecnico_especialidad ?? "Sin técnico asignado"}
+          />
+        </div>
+        {selected.tiempo_total_ciclo_hrs != null && (
+          <Card>
+            <h3 className="font-semibold">Resumen del servicio</h3>
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <Metric label="Duración estimada" value={`${selected.tiempo_total_ciclo_hrs} h`} />
+              <Metric
+                label="Costo logístico"
+                value={formatMoney(selected.costo_logistica_usd ?? 0, "USD")}
+              />
+              <Metric
+                label="Fabricación"
+                value={formatMoney(selected.costo_fabricacion_usd ?? 0, "USD")}
+              />
+            </div>
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => void }) {
+  const [requests, setRequests] = useState<SolicitudCotizacion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [workingId, setWorkingId] = useState<string | null>(null);
+
+  async function reload() {
+    setLoading(true);
+    setError("");
+    try {
+      setRequests(await fetchSolicitudesCotizacion());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudieron cargar las solicitudes.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void reload();
+  }, []);
+
+  async function accept(request: SolicitudCotizacion) {
+    const originLat = request.taller?.latitud;
+    const originLng = request.taller?.longitud;
+    const destinationLat = request.orden?.planta_latitud;
+    const destinationLng = request.orden?.planta_longitud;
+    if (
+      originLat == null ||
+      originLng == null ||
+      destinationLat == null ||
+      destinationLng == null
+    ) {
+      setError(
+        "Faltan coordenadas del proveedor o de la planta. Revisa las ubicaciones registradas.",
+      );
+      return;
+    }
+    setWorkingId(request.id);
+    setError("");
+    try {
+      const [route, fletes] = await Promise.all([
+        fetchRoute([
+          { lat: originLat, lng: originLng },
+          { lat: destinationLat, lng: destinationLng },
+        ]),
+        fetchFletes(),
+      ]);
+      if (!route)
+        throw new Error("El servicio gratuito de rutas no respondió. Intenta nuevamente.");
+      const transport = fletes.find(
+        (item) => item.estado === "en_ruta" && item.espacio_disponible_pct > 0,
+      );
+      if (!transport) throw new Error("No hay transportistas con espacio disponible.");
+      await aceptarPresupuestoYCrearEnvio({
+        solicitudId: request.id,
+        fleteId: transport.id,
+        ruta: route.geometry,
+        distanciaKm: route.distanceKm,
+        duracionMinutos: route.durationMin,
+      });
+      await reload();
+      onShipmentCreated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo iniciar el envío.");
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
+  if (loading) return <LoadingCard label="Cargando solicitudes…" />;
+  if (error && requests.length === 0) return <ErrorCard message={error} />;
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-bold">Chats y presupuestos</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Cada solicitud está vinculada con la orden y el vendedor.
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => void reload()}>
+          <RefreshCw />
+          Actualizar
+        </Button>
+      </div>
+      {error && <ErrorCard message={error} />}
+      {requests.length === 0 ? (
+        <EmptyState
+          title="No hay solicitudes todavía"
+          detail="Busca un proveedor y solicita el chat y presupuesto."
+        />
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {requests.map((request) => (
+            <Card key={request.id} className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">
+                    {request.orden?.codigo_orden ?? "Orden"} ·{" "}
+                    {request.taller?.nombre ?? "Proveedor"}
+                  </p>
+                  <h3 className="mt-1 font-display text-lg font-bold">
+                    {request.producto_solicitado}
+                  </h3>
+                </div>
+                <StatusBadge status={request.estado} />
+              </div>
+              {request.precio_ofertado_usd != null && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Metric
+                    label="Presupuesto"
+                    value={formatMoney(request.precio_ofertado_usd, "USD")}
+                  />
+                  <Metric label="Plazo ofrecido" value={`${request.plazo_ofertado_hrs ?? "—"} h`} />
+                </div>
+              )}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <ChatModal
+                  requestId={request.id}
+                  seller={request.taller?.nombre ?? "Proveedor"}
+                  title={`Chat · ${request.orden?.codigo_orden ?? "Solicitud"}`}
+                  role="planta"
+                />
+                {request.estado === "presupuesto_enviado" && (
+                  <Button disabled={workingId === request.id} onClick={() => void accept(request)}>
+                    {workingId === request.id ? (
+                      <LoaderCircle className="av-spin" />
+                    ) : (
+                      <ArrowRight />
+                    )}
+                    Aceptar e iniciar envío
+                  </Button>
+                )}
+                {request.estado === "aceptada" && (
+                  <span className="text-sm font-semibold text-mint">Envío iniciado</span>
+                )}
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0 rounded-xl bg-muted p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 break-words text-sm font-semibold">{value}</p>
+    </div>
+  );
+}
+
+function Relation({ title, value, detail }: { title: string; value: string; detail: string }) {
+  return (
+    <Card className="min-w-0">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
+      <p className="mt-2 break-words font-semibold">{value}</p>
+      <p className="mt-1 break-words text-xs text-muted-foreground">{detail}</p>
+    </Card>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const labels: Record<string, string> = {
+    abierta: "Abierta",
+    en_proceso: "En proceso",
+    completada: "Completada",
+    solicitada: "Esperando respuesta",
+    presupuesto_enviado: "Presupuesto recibido",
+    aceptada: "Aceptada",
+    rechazada: "Rechazada",
+    cancelada: "Cancelada",
+  };
+  const color =
+    status === "en_proceso" || status === "presupuesto_enviado" || status === "aceptada"
+      ? "bg-primary/15 text-primary"
+      : status === "abierta" || status === "solicitada"
+        ? "bg-amber/15 text-amber"
+        : "bg-muted text-muted-foreground";
+  return (
+    <span className={cn("shrink-0 rounded-full px-3 py-1 text-xs font-semibold", color)}>
+      {labels[status] ?? status}
+    </span>
+  );
+}
+
+function EmptyState({
+  title,
+  detail,
+  onAction,
+}: {
+  title: string;
+  detail: string;
+  onAction?: () => void;
+}) {
+  return (
+    <Card className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+      <MapPin className="h-8 w-8 text-muted-foreground" />
+      <h3 className="font-display text-lg font-bold">{title}</h3>
+      <p className="max-w-md text-sm text-muted-foreground">{detail}</p>
+      {onAction && <Button onClick={onAction}>Crear solicitud</Button>}
+    </Card>
+  );
+}
+
+function LoadingCard({ label }: { label: string }) {
+  return (
+    <Card className="flex items-center gap-3 text-sm text-muted-foreground">
+      <LoaderCircle className="av-spin h-5 w-5 text-primary" />
+      {label}
+    </Card>
+  );
+}
+
+function ErrorCard({ message }: { message: string }) {
+  return (
+    <Card className="border-amber/30">
+      <p role="alert" className="font-semibold text-amber">
+        No se pudo cargar la información
+      </p>
+      <p className="mt-1 break-words text-sm text-muted-foreground">{message}</p>
+    </Card>
+  );
 }

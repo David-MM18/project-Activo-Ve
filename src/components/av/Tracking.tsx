@@ -1,96 +1,223 @@
-import { useState } from "react";
-import { Card, SlaBar, Pills } from "@/components/av/ui";
-import { CorridorLeafletMap } from "@/components/av/CorridorLeafletMap";
-import { formatMoney } from "@/lib/currency";
+import { useEffect, useState } from "react";
+import { LoaderCircle, RefreshCw, Truck } from "lucide-react";
+import { Card, Pills } from "@/components/av/ui";
+import { ShipmentMap } from "@/components/av/ShipmentMap";
+import { Button } from "@/components/ui/button";
+import {
+  fetchEnvios,
+  fetchFletes,
+  fetchOrdenesOperativas,
+  type FleteRow,
+  type OrdenOperativa,
+  type ShipmentRow,
+} from "@/lib/api";
+import { formatDistance, formatDuration } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 
-type Status = "En preparación" | "En camino" | "Entregado";
-type Tracked = { id: string; title: string; buyer: string; seller: string; usd: number; status: Status; invoice: string; date: string; progress: number; elapsed: number; total: number };
+const filters = ["Todos", "En camino", "Entregados"] as const;
+type Filter = (typeof filters)[number];
 
-const tracked: Tracked[] = [
-  { id: "OC-2041", title: "Eje reductor línea 3", buyer: "Alimentos del Centro", seller: "Tornería Hermanos Pérez", usd: 420, status: "En preparación", invoice: "F-0098", date: "Hoy", progress: 0.2, elapsed: 7, total: 18 },
-  { id: "OC-2039", title: "Motor 15HP trifásico", buyer: "Envases Carabobo", seller: "Rodamientos & Ejes Valencia", usd: 860, status: "En camino", invoice: "F-0097", date: "Hoy", progress: 0.6, elapsed: 5, total: 8 },
-  { id: "OC-2030", title: "Bocina de bronce prensa", buyer: "Metalúrgica Tocuyito", seller: "Tornería Hermanos Pérez", usd: 275, status: "Entregado", invoice: "F-0091", date: "20/11/2026", progress: 1, elapsed: 30, total: 36 },
-  { id: "OC-2022", title: "Piñón Z-32 a medida", buyer: "Alimentos del Centro", seller: "Metalmecánica San Diego", usd: 190, status: "Entregado", invoice: "F-0084", date: "17/11/2026", progress: 1, elapsed: 22, total: 24 },
-];
+export function Tracking({
+  role,
+  fleteId,
+}: {
+  role: "comprador" | "vendedor" | "transportista";
+  fleteId?: string;
+}) {
+  const [shipments, setShipments] = useState<ShipmentRow[]>([]);
+  const [orders, setOrders] = useState<OrdenOperativa[]>([]);
+  const [fletes, setFletes] = useState<FleteRow[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [filter, setFilter] = useState<Filter>("Todos");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-const flow: Status[] = ["En preparación", "En camino", "Entregado"];
-const filters = ["Todas", ...flow] as const;
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const [shipmentRows, orderRows, freightRows] = await Promise.all([
+        fetchEnvios(),
+        fetchOrdenesOperativas(),
+        fetchFletes(true),
+      ]);
+      setShipments(shipmentRows);
+      setOrders(orderRows);
+      setFletes(freightRows);
+      setSelectedId((current) =>
+        shipmentRows.some((row) => row.id === current) ? current : (shipmentRows[0]?.id ?? ""),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo cargar el seguimiento.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void load();
+  }, []);
 
-export function Tracking({ role }: { role: "comprador" | "vendedor" }) {
-  const [f, setF] = useState<(typeof filters)[number]>("Todas");
-  const list = tracked.filter((t) => f === "Todas" || t.status === f);
-  const [sel, setSel] = useState(tracked[0]!.id);
-  const o = list.find((t) => t.id === sel) ?? list[0];
-  const [ratings, setRatings] = useState<Record<string, number>>({});
+  const filtered = shipments.filter((shipment) => {
+    if (fleteId && shipment.flete_id !== fleteId) return false;
+    if (filter === "Todos") return true;
+    return filter === "En camino"
+      ? shipment.estado === "en_camino"
+      : shipment.estado === "entregado";
+  });
+  const selected = filtered.find((shipment) => shipment.id === selectedId) ?? filtered[0];
+  const order = selected ? orders.find((row) => row.id === selected.orden_id) : undefined;
+
+  if (loading)
+    return (
+      <Card className="flex items-center gap-3 text-sm text-muted-foreground">
+        <LoaderCircle className="av-spin" />
+        Cargando envíos guardados…
+      </Card>
+    );
+  if (error)
+    return (
+      <Card className="space-y-3">
+        <p role="alert" className="text-sm text-amber">
+          {error}
+        </p>
+        <Button variant="outline" onClick={() => void load()}>
+          <RefreshCw />
+          Reintentar
+        </Button>
+      </Card>
+    );
 
   return (
-    <div>
-      <Pills options={filters} value={f} onChange={setF} />
-      <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
-        <div className="space-y-3">
-          {list.map((t) => (
-            <button key={t.id} onClick={() => setSel(t.id)} className={cn("w-full rounded-3xl bg-card p-4 text-left", o?.id === t.id && "ring-2 ring-primary")}>
-              <div className="flex justify-between text-xs text-muted-foreground"><span>{t.id} · {t.date}</span><StatusTag s={t.status} /></div>
-              <p className="mt-2 font-semibold">{t.title}</p>
-              <p className="text-xs text-muted-foreground">{role === "comprador" ? t.seller : t.buyer}</p>
-            </button>
-          ))}
-          {list.length === 0 && <p className="text-sm text-muted-foreground">No hay pedidos en este estado.</p>}
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-bold">Envíos</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Las rutas se calculan entre el punto del proveedor y la ubicación seleccionada por la
+            planta.
+          </p>
         </div>
-        {o && (
-          <div className="space-y-4">
-            <Card>
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div><p className="text-xs text-muted-foreground">{o.id} · {role === "comprador" ? `Vendedor: ${o.seller}` : `Comprador: ${o.buyer}`}</p>
-                  <h2 className="font-display text-2xl font-bold">{o.title}</h2></div>
-                <StatusTag s={o.status} />
-              </div>
-              <div className="mt-5 grid grid-cols-3 gap-2">
-                {flow.map((s, i) => {
-                  const done = flow.indexOf(o.status) >= i;
-                  return <div key={s}><div className={cn("h-2 rounded-full", done ? "bg-primary" : "bg-muted")} /><p className={cn("mt-2 text-xs", done ? "font-semibold" : "text-muted-foreground")}>{s}</p></div>;
-                })}
-              </div>
-              <div className="mt-5"><SlaBar elapsed={o.elapsed} total={o.total} /></div>
-            </Card>
-            {o.status === "Entregado" ? (
-              <Card>
-                <p className="text-sm font-semibold text-primary">Pieza entregada · {o.date}</p>
-                <p className="mt-1 text-sm text-muted-foreground">Recibida en planta y confirmada con foto del conductor.</p>
-                <div className="mt-4 space-y-1 rounded-2xl bg-muted p-4 text-sm">
-                  <div className="flex justify-between"><span className="text-muted-foreground">Factura</span><span>{o.invoice}</span></div>
-                  <div className="flex justify-between"><span className="text-muted-foreground">Total</span><span className="font-semibold">{formatMoney(o.usd, "USD")} · {formatMoney(o.usd, "Bs")}</span></div>
-                  <button className="mt-2 text-xs font-semibold text-primary">Descargar factura</button>
-                </div>
-                {role === "comprador" && (
-                  <div className="mt-4">
-                    <p className="text-sm font-semibold">Califica a {o.seller}</p>
-                    <div className="mt-2 flex gap-1">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <button key={n} aria-label={`${n} estrellas`} onClick={() => setRatings({ ...ratings, [o.id]: n })}
-                          className={cn("text-2xl", (ratings[o.id] ?? 0) >= n ? "text-primary" : "text-muted-foreground")}>★</button>
-                      ))}
-                    </div>
-                    {ratings[o.id] ? <p className="mt-1 text-xs text-mint">¡Gracias! Calificaste con {ratings[o.id]} de 5.</p> : <p className="mt-1 text-xs text-muted-foreground">Tu calificación ayuda a otras plantas a elegir taller.</p>}
-                  </div>
-                )}
-              </Card>
-            ) : (
-              <Card>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  {role === "comprador" ? "Ruta del envío hacia tu planta" : "Ruta del envío hacia el comprador"}
-                </p>
-                <CorridorLeafletMap className="h-[340px]" />
-              </Card>
-            )}
-          </div>
-        )}
+        <Button variant="outline" onClick={() => void load()}>
+          <RefreshCw />
+          Actualizar
+        </Button>
       </div>
-    </div>
+      <Pills options={filters} value={filter} onChange={setFilter} />
+
+      {filtered.length === 0 ? (
+        <Card className="py-10 text-center">
+          <Truck className="mx-auto h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 font-semibold">No hay envíos en este estado</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Cuando se acepte un presupuesto, se calculará la ruta y aparecerá aquí.
+          </p>
+        </Card>
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-[minmax(240px,320px)_minmax(0,1fr)]">
+          <div className="space-y-3">
+            {filtered.map((shipment) => {
+              const linkedOrder = orders.find((row) => row.id === shipment.orden_id);
+              return (
+                <button
+                  key={shipment.id}
+                  type="button"
+                  onClick={() => setSelectedId(shipment.id)}
+                  className={cn(
+                    "w-full rounded-2xl border border-border bg-card p-4 text-left",
+                    selected?.id === shipment.id && "border-primary ring-1 ring-primary",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {linkedOrder?.codigo_orden ?? shipment.orden_id.slice(0, 8)}
+                    </span>
+                    <ShipmentStatus status={shipment.estado} />
+                  </div>
+                  <p className="mt-3 font-semibold">
+                    {shipment.origen_nombre} → {shipment.destino_nombre}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {shipment.distancia_km != null
+                      ? formatDistance(shipment.distancia_km)
+                      : "Ruta calculada"}
+                    {shipment.duracion_minutos != null
+                      ? ` · ${formatDuration(shipment.duracion_minutos)}`
+                      : ""}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {selected && (
+            <div className="min-w-0 space-y-4">
+              <Card>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      {order?.codigo_orden ?? "Envío"} ·{" "}
+                      {role === "comprador"
+                        ? "Para tu planta"
+                        : role === "transportista"
+                          ? "Asignado a este transporte"
+                          : "Envío asignado"}
+                    </p>
+                    <h3 className="mt-1 font-display text-xl font-bold">
+                      {order?.descripcion_falla ?? "Repuesto solicitado"}
+                    </h3>
+                  </div>
+                  <ShipmentStatus status={selected.estado} />
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl bg-muted p-3">
+                    <p className="text-xs text-muted-foreground">Origen</p>
+                    <p className="mt-1 text-sm font-semibold">{selected.origen_nombre}</p>
+                  </div>
+                  <div className="rounded-xl bg-muted p-3">
+                    <p className="text-xs text-muted-foreground">Destino</p>
+                    <p className="mt-1 text-sm font-semibold">{selected.destino_nombre}</p>
+                  </div>
+                </div>
+              </Card>
+              <Card className="space-y-3">
+                <div>
+                  <h4 className="font-semibold">Ruta del envío</h4>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {selected.flete_id
+                      ? `Transportista: ${fletes.find((flete) => flete.id === selected.flete_id)?.empresa_transporte ?? "asignado"} · ${fletes.find((flete) => flete.id === selected.flete_id)?.codigo_unidad ?? selected.flete_id.slice(0, 8)}`
+                      : "Sin transportista asignado"}
+                    {" · "}La posición del vehículo es una simulación, no GPS en vivo.
+                  </p>
+                </div>
+                <ShipmentMap
+                  origin={{ lat: selected.origen_latitud, lng: selected.origen_longitud }}
+                  destination={{ lat: selected.destino_latitud, lng: selected.destino_longitud }}
+                  route={selected.ruta_geojson}
+                  className="h-[300px] sm:h-[420px]"
+                />
+              </Card>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
-function StatusTag({ s }: { s: Status }) {
-  return <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", s === "Entregado" ? "bg-primary text-primary-foreground" : s === "En camino" ? "bg-amber text-primary-foreground" : "bg-muted text-muted-foreground")}>{s}</span>;
+function ShipmentStatus({ status }: { status: string }) {
+  const label =
+    status === "en_camino"
+      ? "En camino"
+      : status === "entregado"
+        ? "Entregado"
+        : status === "preparando"
+          ? "Preparando"
+          : "Cancelado";
+  const color =
+    status === "en_camino"
+      ? "bg-primary/15 text-primary"
+      : status === "entregado"
+        ? "bg-mint/15 text-mint"
+        : "bg-muted text-muted-foreground";
+  return <span className={cn("rounded-full px-3 py-1 text-xs font-semibold", color)}>{label}</span>;
 }

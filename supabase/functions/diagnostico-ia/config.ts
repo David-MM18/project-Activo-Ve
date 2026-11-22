@@ -13,7 +13,7 @@ export interface AppConfig {
   iaTimeoutMs: number;
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 const DEFAULT_IA_TIMEOUT_MS = 18_000;
 
 function leerTimeout(): number {

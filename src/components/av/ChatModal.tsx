@@ -4,103 +4,187 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { chat as seedChat } from "@/lib/data";
 import { cn } from "@/lib/utils";
+import { enviarMensajeChat, fetchMensajesChat, type ChatMessage } from "@/lib/api";
+import { getSupabase } from "@/lib/supabase";
 
-type Message = { from: "planta" | "vendedor"; text: string; time: string };
+type Message = {
+  id: string;
+  from: "planta" | "vendedor" | "sistema";
+  text: string;
+  time: string;
+};
 
-const SEED_MESSAGES: Message[] = seedChat as Message[];
+function toMessage(row: ChatMessage): Message {
+  return {
+    id: row.id,
+    from: row.remitente_rol,
+    text: row.contenido,
+    time: new Date(row.created_at).toLocaleTimeString("es-VE", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  };
+}
 
-/**
- * Chat con el taller en un modal base (Base UI): Dialog centrado en escritorio y
- * Drawer inferior (bottom sheet) en móvil. Reutiliza el modelo de mensajes de
- * `@/lib/data` y mantiene el estado en memoria (beta).
- */
+/** Chat persistente de la solicitud de presupuesto (Dialog escritorio / Drawer móvil). */
 export function ChatModal({
-  label = "Abrir chat con el taller",
-  title = "Chat con el taller",
-  seller = "Tornería Hermanos Pérez",
+  label = "Abrir conversación",
+  title = "Conversación de presupuesto",
+  seller = "Proveedor",
+  requestId,
+  role = "planta",
+  senderName = "Alimentos del Centro C.A.",
 }: {
   label?: string;
   title?: string;
   seller?: string;
+  requestId?: string;
+  role?: "planta" | "vendedor";
+  senderName?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<Message[]>(SEED_MESSAGES);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
   const isMobile = useIsMobile();
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (open) {
-      scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-    }
+    if (!open || !requestId) return;
+    let cancelled = false;
+    setLoadingMessages(true);
+    setError("");
+    fetchMensajesChat(requestId)
+      .then((rows) => {
+        if (!cancelled) setMessages(rows.map(toMessage));
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled)
+          setError(cause instanceof Error ? cause.message : "No se pudo cargar el chat.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMessages(false);
+      });
+
+    const supabase = getSupabase();
+    const channel = supabase
+      ?.channel(`chat-${requestId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "mensajes_chat",
+          filter: `solicitud_id=eq.${requestId}`,
+        },
+        (payload) => {
+          const incoming = toMessage(payload.new as ChatMessage);
+          setMessages((current) =>
+            current.some((message) => message.id === incoming.id)
+              ? current
+              : [...current, incoming],
+          );
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      if (supabase && channel) void supabase.removeChannel(channel);
+    };
+  }, [open, requestId]);
+
+  useEffect(() => {
+    if (open) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [open, messages]);
 
-  function send() {
-    const text = draft.trim();
-    if (!text) return;
-    const time = new Date().toLocaleTimeString("es-VE", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    setMessages((old) => [...old, { from: "planta", text, time }]);
-    setDraft("");
+  async function send() {
+    const content = draft.trim();
+    if (!requestId || !content || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      const saved = await enviarMensajeChat(requestId, role, senderName, content);
+      const message = toMessage(saved);
+      setMessages((current) =>
+        current.some((item) => item.id === message.id) ? current : [...current, message],
+      );
+      setDraft("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo enviar el mensaje.");
+    } finally {
+      setSending(false);
+    }
   }
 
   const trigger: ReactElement = (
-    <Button type="button" variant="outline" className="w-full rounded-full sm:w-auto">
+    <Button
+      type="button"
+      variant="outline"
+      className="w-full rounded-full sm:w-auto"
+      disabled={!requestId}
+    >
       <MessageCircle className="h-4 w-4" />
       {label}
     </Button>
   );
 
-  const messagesList = (
-    <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
-      {messages.map((m, i) => (
-        <div
-          key={i}
-          className={cn(
-            "max-w-[85%] rounded-2xl px-4 py-2 text-sm",
-            m.from === "planta"
-              ? "ml-auto bg-primary text-primary-foreground"
-              : "bg-muted",
-          )}
-        >
-          {m.text}
-          <span className="ml-2 text-[10px] opacity-60">{m.time}</span>
-        </div>
-      ))}
-    </div>
-  );
-
-  const composer = (
-    <div className="flex gap-2 border-t p-3">
-      <input
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") send();
-        }}
-        placeholder="Escribe al taller…"
-        className="min-w-0 flex-1 rounded-full bg-muted px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary"
-      />
-      <Button
-        type="button"
-        size="icon"
-        className="rounded-full"
-        aria-label="Enviar"
-        onClick={send}
-      >
-        <Send className="h-4 w-4" />
-      </Button>
-    </div>
-  );
-
-  const body = (
+  const conversation = (
     <div className="flex min-h-0 flex-1 flex-col">
-      {messagesList}
-      {composer}
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+        {loadingMessages && <p className="text-sm text-muted-foreground">Cargando conversación…</p>}
+        {!loadingMessages && messages.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            Escribe para acordar disponibilidad, precio y plazo de entrega.
+          </p>
+        )}
+        {messages.map((message) => (
+          <div
+            key={message.id}
+            className={cn(
+              "max-w-[85%] rounded-2xl px-4 py-2 text-sm",
+              message.from === role
+                ? "ml-auto bg-primary text-primary-foreground"
+                : message.from === "sistema"
+                  ? "mx-auto bg-secondary text-center text-xs"
+                  : "bg-muted",
+            )}
+          >
+            {message.text}
+            <span className="ml-2 text-[10px] opacity-60">{message.time}</span>
+          </div>
+        ))}
+        {error && (
+          <p role="alert" className="text-xs text-amber">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="flex gap-2 border-t p-3">
+        <input
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void send();
+          }}
+          placeholder="Escribe un mensaje…"
+          disabled={!requestId || sending}
+          className="min-w-0 flex-1 rounded-full bg-muted px-4 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary disabled:opacity-60"
+        />
+        <Button
+          type="button"
+          size="icon"
+          className="rounded-full"
+          aria-label="Enviar mensaje"
+          disabled={!requestId || sending || !draft.trim()}
+          onClick={() => void send()}
+        >
+          <Send className="h-4 w-4" />
+        </Button>
+      </div>
     </div>
   );
 
@@ -130,7 +214,7 @@ export function ChatModal({
                   }
                 />
               </div>
-              {body}
+              {conversation}
             </Drawer.Content>
           </Drawer.Popup>
         </Drawer.Portal>
@@ -161,7 +245,7 @@ export function ChatModal({
               }
             />
           </div>
-          {body}
+          {conversation}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

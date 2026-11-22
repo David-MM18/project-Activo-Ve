@@ -5,20 +5,20 @@ quiero saber que tipo de diseño me puedes entregar , la app se llama activo-ve 
 Un prototipo visual para presentar al jurado — diseña primero el caso unificado y las vistas clave con datos de ejemplo. osea una beta
 
 1. Paleta de Colores
-Fondo Principal: Negro azulado muy oscuro (#0F141C). Sirve como base de alto contraste para reducir la fatiga visual y hacer resaltar los elementos luminosos.
-Superficies y Tarjetas: Gris carbón oscuro (#1E232E). Utilizado para delimitar contenedores, módulos de métricas y paneles internos sin necesidad de bordes gruesos.
-Color de Acento Primario: Verde lima eléctrico (#AEFE2E). Se emplea estratégicamente para llamadas a la acción principales, estados activos en la navegación y elementos destacados.
-Texto Principal y Contraste: Blanco puro (#FFFFFF). Usado para cifras clave, títulos y el fondo de la sección invertida inferior.
-Texto Secundario e Iconografía: Gris pizarra neutro (#8E9BAE). Ideal para etiquetas descriptivas, fechas, bordes sutiles e iconos inactivos.
-Acentos Secundarios (Estados y Gráficos): Verde menta (#31E2A3) y Ámbar (#FFAA00) para barras de progreso y notificaciones menores.
+   Fondo Principal: Negro azulado muy oscuro (#0F141C). Sirve como base de alto contraste para reducir la fatiga visual y hacer resaltar los elementos luminosos.
+   Superficies y Tarjetas: Gris carbón oscuro (#1E232E). Utilizado para delimitar contenedores, módulos de métricas y paneles internos sin necesidad de bordes gruesos.
+   Color de Acento Primario: Verde lima eléctrico (#AEFE2E). Se emplea estratégicamente para llamadas a la acción principales, estados activos en la navegación y elementos destacados.
+   Texto Principal y Contraste: Blanco puro (#FFFFFF). Usado para cifras clave, títulos y el fondo de la sección invertida inferior.
+   Texto Secundario e Iconografía: Gris pizarra neutro (#8E9BAE). Ideal para etiquetas descriptivas, fechas, bordes sutiles e iconos inactivos.
+   Acentos Secundarios (Estados y Gráficos): Verde menta (#31E2A3) y Ámbar (#FFAA00) para barras de progreso y notificaciones menores.
 
 2. Estructura y Diseño UI/UX
-Modo Oscuro Híbrido: la mayor parte opera en modo oscuro, y la sección inferior invierte el esquema a fondo blanco (#FFFFFF) para dirigir la atención a lo que requiere acción.
-Bento Grid y Contenedores Redondeados: la información va en tarjetas modulares con esquinas muy redondeadas. Los indicadores clave van arriba.
-Navegación tipo Píldora: el menú superior y los filtros de estado usan botones completamente redondeados. El estado activo se resalta con verde lima o blanco sólido.
-Jerarquía Tipográfica: las cifras van grandes y en blanco, y las etiquetas de contexto con menor opacidad o tamaño para escaneo rápido.
-Visualización de Datos: en lugar de gráficos complejos, barras de progreso horizontales y grupos de avatares superpuestos para responsables.
-Arquitectura Maestro-Detalle: la lista de la izquierda funciona como selector y actualiza el panel de detalle a la derecha sin recargar la vista.
+   Modo Oscuro Híbrido: la mayor parte opera en modo oscuro, y la sección inferior invierte el esquema a fondo blanco (#FFFFFF) para dirigir la atención a lo que requiere acción.
+   Bento Grid y Contenedores Redondeados: la información va en tarjetas modulares con esquinas muy redondeadas. Los indicadores clave van arriba.
+   Navegación tipo Píldora: el menú superior y los filtros de estado usan botones completamente redondeados. El estado activo se resalta con verde lima o blanco sólido.
+   Jerarquía Tipográfica: las cifras van grandes y en blanco, y las etiquetas de contexto con menor opacidad o tamaño para escaneo rápido.
+   Visualización de Datos: en lugar de gráficos complejos, barras de progreso horizontales y grupos de avatares superpuestos para responsables.
+   Arquitectura Maestro-Detalle: la lista de la izquierda funciona como selector y actualiza el panel de detalle a la derecha sin recargar la vista.
 
 Cada vista se divide en varias subvistas.
 
@@ -29,6 +29,7 @@ Agrega el siguiente flujo al comprador, es decir, a la planta: un chat primero c
 Las vistas son para los conductores, los vendedores (los talleres que tengan el repuesto o maquinaria) y la planta (la empresa).
 
 Estructura aceptada:
+
 - Conductor: publicar espacio libre, rutas de retorno disponibles, seguimiento de entrega. Mapa del corredor Puerto Cabello – Valencia – Caracas.
 - Vendedor (taller): órdenes que piden pieza o maquinaria, mis ofertas y disponibilidad, inventario y capacidad.
 - Planta (empresa): nueva orden crítica, órdenes activas, detalle de orden, chat con el vendedor y resultados Express / Fabricación.
@@ -60,8 +61,8 @@ npm run dev
 
 ## Conexión con Supabase
 
-La app corre con datos de ejemplo (`src/lib/data.ts`) aunque no haya backend.
-Para probar el funcionamiento real (diagnóstico con IA y economía), crea un
+La planta, el catálogo de proveedores, los chats, los presupuestos y los envíos
+leen/escriben en Supabase. Para probar el flujo real, crea un
 `.env` a partir de `.env.example`:
 
 ```sh
@@ -75,11 +76,19 @@ VITE_SUPABASE_URL=https://<tu-proyecto>.supabase.co
 VITE_SUPABASE_ANON_KEY=<tu anon key>
 ```
 
-Con esas variables definidas, en **Planta → Nueva orden crítica** el botón pasa
-a llamar la Edge Function `diagnostico-ia` y muestra el matching real
-(taller, flete de retorno y técnico) junto con el impacto económico (incluida la
-fórmula de Uber para el costo logístico). Sin ellas, se usa el catálogo de
-talleres de ejemplo.
+En **Planta → Nueva solicitud**, Gemini analiza la descripción y la app consulta
+inventario y talleres sembrados en Supabase. La búsqueda no guarda una orden:
+al seleccionar **Solicitar chat y presupuesto**, se crean la orden, la solicitud,
+el primer mensaje y la notificación en la base. El vendedor contesta desde
+**Vendedor → Solicitudes**. Al aceptar el presupuesto, se calcula una ruta con
+OSRM usando las coordenadas seleccionadas por la planta y las coordenadas del
+proveedor; se guarda el envío y se muestra en **Seguimiento** y
+**Conductor → Envíos asignados**.
+
+Los movimientos del vehículo son simulados; no son GPS real. Los contactos demo
+usan `.example.test`, así que la notificación aparece en la bandeja dentro de la
+app, pero no se envía a un correo/Telegram real hasta registrar destinos válidos
+y configurar un proveedor de correo o un bot de Telegram.
 
 El backend vive en `supabase/` (migraciones + Edge Function). Ver
 [`supabase/README.md`](./supabase/README.md) para desplegarlo.
@@ -92,6 +101,8 @@ El backend vive en `supabase/` (migraciones + Edge Function). Ver
    - `supabase/migrations/20261121_init_schema.sql` (tablas, vistas, RPCs y la
      fórmula Uber ya incluida).
    - `supabase/migrations/20261121_seed_demo.sql` (datos de demo).
+   - `supabase/migrations/20261123_marketplace_workflow.sql` (planta, inventario,
+     solicitudes, chat, notificaciones y envíos con rutas).
 
 3. **Edge Function** — instalar la CLI y desplegar:
 
@@ -109,7 +120,8 @@ El backend vive en `supabase/` (migraciones + Edge Function). Ver
    supabase secrets set GEMINI_API_KEY=tu_clave
    ```
 
+   Modelo predeterminado: `gemini-3.1-flash-lite`; se puede cambiar con el
+   secreto `GEMINI_MODEL`.
+
 5. **Conectar el front**: pega `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` en
    `.env` y reinicia `npm run dev`.
-
-
