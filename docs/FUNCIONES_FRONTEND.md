@@ -41,6 +41,7 @@ Contrato de integración para los 6 dueños. **Nadie escribe una función que ya
 | `setHourlyCost` | `(n: number) => void` | Clamp `500…10.000` |
 | `chooseWorkshop` | `(id: string) => void` | Setea `selectedWorkshop` y `step='blocked'` |
 | `chooseBackhaul` | `(id: string) => void` | Setea `selectedBackhaul` y `step='transit'` |
+| `advanceInPlace` | `(step: Step) => void` | Transición sin cambio de URL (`blocked`, `transit`, `dispatched`) |
 | `goto` | `(step: Step) => void` | Idempotente. Congela el contador en `resolved`. **Solo `RouteSync`** |
 | `replay` | `() => void` | Reset total |
 | `toggleComparison` | `() => void` | Modo "sin plataforma" |
@@ -73,7 +74,8 @@ money(n), hours(n), pct(n)
 ### Rutas (`src/routes.ts`)
 
 ```ts
-routeToStep(path), stepToRoute(step), nextDistinctRoute(path), isFinalStep(step)
+routeToStep(path), stepToRoute(step), nextDistinctRoute(path),
+nextStepWithinRoute(step), isFinalStep(step)
 ```
 
 Orden: `/industria` → `/contratistas` (×2) → `/logistica` (×2) → `/cross-dock` → `/rrhh` → `/impacto` (×2).

@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { isFinalStep, nextDistinctRoute } from '../routes'
+import { isFinalStep, nextDistinctRoute, nextStepWithinRoute } from '../routes'
 import { useDemo } from '../store/useDemo'
 
 export function DemoControls() {
@@ -11,6 +11,7 @@ export function DemoControls() {
   const toggleComparison = useDemo((state) => state.toggleComparison)
   const replay = useDemo((state) => state.replay)
   const start = useDemo((state) => state.start)
+  const advanceInPlace = useDemo((state) => state.advanceInPlace)
 
   const handleReplay = useCallback(() => {
     replay()
@@ -22,9 +23,18 @@ export function DemoControls() {
       handleReplay()
       return
     }
-    if (step === 'idle') start()
+    if (step === 'idle') {
+      start()
+      navigate('/industria')
+      return
+    }
+    const inPlace = nextStepWithinRoute(step)
+    if (inPlace) {
+      advanceInPlace(inPlace)
+      return
+    }
     navigate(nextDistinctRoute(pathname))
-  }, [handleReplay, navigate, pathname, start, step])
+  }, [advanceInPlace, handleReplay, navigate, pathname, start, step])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

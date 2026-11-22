@@ -33,6 +33,7 @@ interface DemoState {
   setHourlyCost: (value: number) => void
   chooseWorkshop: (id: string) => void
   chooseBackhaul: (id: string) => void
+  advanceInPlace: (step: Step) => void
   goto: (step: Step) => void
   replay: () => void
   toggleComparison: () => void
@@ -106,6 +107,13 @@ export const useDemo = create<DemoState>()((set) => ({
       }
     }),
 
+  // Transiciones que ocurren sin cambiar de URL: workshop→blocked,
+  // backhaul→transit y resolved→dispatched.
+  advanceInPlace: (step) =>
+    set((state) =>
+      state.step === step ? state : { step, events: pushEvent(state.events, step) },
+    ),
+
   goto: (step) =>
     set((state) => {
       if (state.step === step) return state
@@ -143,7 +151,8 @@ export function useImpact(): ImpactSummary {
 
   const selected = allBackhauls.find((item) => item.id === selectedBackhaulId)
   const activeTracks: TrackKey[] = []
-  FLUJO.filter((_, index) => index <= STEP_INDEX[step]).forEach((item) => {
+  const reached = STEP_INDEX[step] - 1
+  FLUJO.filter((_, index) => index <= reached).forEach((item) => {
     if (!activeTracks.includes(item.track)) activeTracks.push(item.track)
   })
 

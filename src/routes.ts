@@ -63,7 +63,7 @@ export const STEP_INDEX: Record<Step, number> = ALL_STEPS.reduce(
 
 const STEP_TO_ROUTE = FLUJO.reduce(
   (acc, item) => ({ ...acc, [item.step]: item.path }),
-  { idle: '/industria' } as Record<Step, string>,
+  { idle: '/' } as Record<Step, string>,
 )
 
 const ROUTE_TO_STEP = FLUJO.reduce(
@@ -87,6 +87,18 @@ export function nextDistinctRoute(currentPath: string): string {
     if (FLUJO[i].path !== currentPath) return FLUJO[i].path
   }
   return currentPath
+}
+
+/**
+ * Siguiente paso que ocurre DENTRO de la misma ruta.
+ * Si devuelve null, el siguiente paso exige navegación.
+ */
+export function nextStepWithinRoute(step: Step): Step | null {
+  const index = FLUJO.findIndex((item) => item.step === step)
+  if (index < 0) return null
+  const currentPath = FLUJO[index].path
+  const next = FLUJO[index + 1]
+  return next && next.path === currentPath ? next.step : null
 }
 
 export function isFinalStep(step: Step): boolean {

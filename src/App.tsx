@@ -20,7 +20,7 @@ export default function App() {
           <Route path="/cross-dock" element={<CrossDockPage />} />
           <Route path="/rrhh" element={<RRHHPage />} />
           <Route path="/impacto" element={<ImpactPage />} />
-          <Route path="*" element={<Navigate to="/industria" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </HashRouter>
