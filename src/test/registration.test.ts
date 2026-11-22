@@ -72,3 +72,32 @@ describe("Driver registration", () => {
     expect(driverSchema.safeParse({ ...driver, maxKg: 0 }).success).toBe(false);
   });
 });
+
+describe("Formato de documentos y contacto", () => {
+  it("acepta RIF J o G con 8 dígitos, guion y verificador", () => {
+    expect(companySchema.safeParse({ ...company, rif: "G-20000000-1" }).success).toBe(true);
+    expect(companySchema.safeParse({ ...company, rif: "J-1234567-9" }).success).toBe(false);
+    expect(companySchema.safeParse({ ...company, rif: "J-123456789-9" }).success).toBe(false);
+    expect(companySchema.safeParse({ ...company, rif: "V-12345678-9" }).success).toBe(false);
+  });
+  it("acepta cédula V o E de 6 a 8 dígitos", () => {
+    expect(driverSchema.safeParse({ ...driver, cedula: "E-123456" }).success).toBe(true);
+    expect(driverSchema.safeParse({ ...driver, cedula: "V-12345678" }).success).toBe(true);
+    expect(driverSchema.safeParse({ ...driver, cedula: "V-123456789" }).success).toBe(false);
+    expect(driverSchema.safeParse({ ...driver, cedula: "J-12345678" }).success).toBe(false);
+  });
+  it("exige +58 con 10 dígitos para WhatsApp", () => {
+    expect(companySchema.safeParse({ ...company, contact: "+58412000000" }).success).toBe(false);
+    expect(companySchema.safeParse({ ...company, contact: "+5841200000001" }).success).toBe(false);
+    expect(companySchema.safeParse({ ...company, contact: "+584120000000" }).success).toBe(true);
+  });
+  it("acepta usuario de Telegram y rechaza texto suelto", () => {
+    expect(companySchema.safeParse({ ...company, contact: "@demo_planta" }).success).toBe(true);
+    expect(companySchema.safeParse({ ...company, contact: "demo" }).success).toBe(false);
+  });
+  it("limita la licencia a 6-10 números", () => {
+    expect(driverSchema.safeParse({ ...driver, license: "12345" }).success).toBe(false);
+    expect(driverSchema.safeParse({ ...driver, license: "1234567890" }).success).toBe(true);
+    expect(driverSchema.safeParse({ ...driver, license: "12345678901" }).success).toBe(false);
+  });
+});

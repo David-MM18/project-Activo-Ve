@@ -110,6 +110,11 @@ Orden de las migraciones en un proyecto nuevo: `20261121_init_schema`, `20261121
 1. El usuario abre `/acceso?rol=...` o `/registro` (`Access.tsx`).
 2. `registrar_perfil` genera el UUID, cifra la contraseña (bcrypt con pgcrypto) y crea la ficha:
    `plantas` (comprador), `talleres` (vendedor) o solo el perfil con su vehículo (transportista).
+   Formatos del registro (`registration.ts` y `Access.tsx`):
+   - RIF: letra J o G fija, 8 dígitos, guion y dígito verificador (`J-12345678-9`).
+   - Cédula (transportista): letra V o E fija, de 6 a 8 dígitos (`V-12345678`).
+   - WhatsApp: prefijo `+58` fijo y 10 dígitos. Telegram: `@usuario` de 4 a 31 caracteres.
+   - Número de licencia: solo dígitos, de 6 a 10.
 3. `iniciar_sesion` compara el hash. La sesión guardada en el navegador (`sesion.ts`) decide
    qué panel se abre (`RequiereSesion`).
 

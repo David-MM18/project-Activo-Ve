@@ -371,18 +371,19 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                         onChange={(v) => setField("name", v)}
                       />
                       {driver ? (
-                        <TextField
+                        <DocumentoField
                           label="Cédula"
-                          value={details.cedula}
+                          letras={["V", "E"]}
+                          valor={details.cedula}
                           onChange={(v) => setField("cedula", v)}
-                          placeholder="V-12345678"
                         />
                       ) : (
-                        <TextField
+                        <DocumentoField
                           label="RIF"
-                          value={details.rif}
+                          letras={["J", "G"]}
+                          rif
+                          valor={details.rif}
                           onChange={(v) => setField("rif", v)}
-                          placeholder="J-12345678-9"
                         />
                       )}
                       <TextField
@@ -395,31 +396,39 @@ export function Access({ mode }: { mode: "login" | "register" }) {
                         Medio de contacto
                         <select
                           value={details.channel}
-                          onChange={(e) => setField("channel", e.target.value)}
+                          onChange={(e) => {
+                            setField("channel", e.target.value);
+                            setField("contact", "");
+                          }}
                           className="mt-2 w-full rounded-lg border border-input bg-card px-3 py-3 outline-none focus:ring-2 focus:ring-ring"
                         >
                           <option>WhatsApp</option>
                           <option>Telegram</option>
                         </select>
                       </label>
-                      <TextField
-                        label={
-                          details.channel === "WhatsApp"
-                            ? "Número de WhatsApp"
-                            : "Usuario de Telegram"
-                        }
-                        value={details.contact}
-                        onChange={(v) => setField("contact", v)}
-                        placeholder={
-                          details.channel === "WhatsApp" ? "+58 412 000 0000" : "@usuario"
-                        }
-                      />
+                      {details.channel === "WhatsApp" ? (
+                        <TelefonoField
+                          label="Número de WhatsApp"
+                          valor={details.contact}
+                          onChange={(v) => setField("contact", v)}
+                        />
+                      ) : (
+                        <TextField
+                          label="Usuario de Telegram"
+                          value={details.contact}
+                          onChange={(v) => setField("contact", v)}
+                          placeholder="@usuario"
+                          maxLength={32}
+                        />
+                      )}
                       {driver && (
                         <>
                           <TextField
                             label="Número de licencia"
                             value={details.license}
-                            onChange={(v) => setField("license", v)}
+                            onChange={(v) => setField("license", v.replace(/\D/g, "").slice(0, 10))}
+                            inputMode="numeric"
+                            placeholder="Solo números"
                           />
                           <label className="block text-sm">
                             Grado de licencia
@@ -717,18 +726,105 @@ export function Access({ mode }: { mode: "login" | "register" }) {
   );
 }
 
+/**
+ * Documento con letra fija (V/E para cédula, J/G para RIF) y dígitos limitados.
+ * Guarda el valor completo ("V-12345678", "J-12345678-9"), que es lo que valida
+ * registration.ts y recibe la base. El RIF agrega el guion antes del dígito verificador.
+ */
+function DocumentoField({
+  label,
+  letras,
+  valor,
+  onChange,
+  rif = false,
+}: {
+  label: string;
+  letras: string[];
+  valor: string;
+  onChange: (value: string) => void;
+  rif?: boolean;
+}) {
+  const letra = letras.includes(valor.charAt(0)) ? valor.charAt(0) : letras[0];
+  const digitos = valor
+    .slice(1)
+    .replace(/\D/g, "")
+    .slice(0, rif ? 9 : 8);
+  const cuerpo = rif && digitos.length > 8 ? `${digitos.slice(0, 8)}-${digitos.slice(8)}` : digitos;
+  return (
+    <label className="block min-w-0 text-sm">
+      {label}
+      <div className="mt-2 flex gap-2">
+        <select
+          aria-label={`Letra del ${label.toLowerCase()}`}
+          value={letra}
+          onChange={(e) => onChange(`${e.target.value}-${cuerpo}`)}
+          className="w-20 rounded-lg border border-input bg-card px-2 py-3 outline-none focus:ring-2 focus:ring-ring"
+        >
+          {letras.map((item) => (
+            <option key={item}>{item}</option>
+          ))}
+        </select>
+        <input
+          inputMode="numeric"
+          value={cuerpo}
+          placeholder={rif ? "12345678-9" : "12345678"}
+          onChange={(e) =>
+            onChange(`${letra}-${e.target.value.replace(/\D/g, "").slice(0, rif ? 9 : 8)}`)
+          }
+          className="min-w-0 flex-1 rounded-lg border border-input bg-card px-3 py-3 outline-none focus:ring-2 focus:ring-ring"
+        />
+      </div>
+    </label>
+  );
+}
+
+/** Teléfono de WhatsApp: prefijo +58 fijo y 10 dígitos. Guarda "+58" + dígitos. */
+function TelefonoField({
+  label,
+  valor,
+  onChange,
+}: {
+  label: string;
+  valor: string;
+  onChange: (value: string) => void;
+}) {
+  const base = valor.startsWith("+58") ? valor.slice(3) : valor;
+  const digitos = base.replace(/\D/g, "").slice(0, 10);
+  return (
+    <label className="block min-w-0 text-sm">
+      {label}
+      <div className="mt-2 flex gap-2">
+        <span className="flex items-center rounded-lg border border-input bg-muted px-3 py-3 text-muted-foreground">
+          +58
+        </span>
+        <input
+          inputMode="numeric"
+          value={digitos}
+          placeholder="4120000000"
+          onChange={(e) => onChange(`+58${e.target.value.replace(/\D/g, "").slice(0, 10)}`)}
+          className="min-w-0 flex-1 rounded-lg border border-input bg-card px-3 py-3 outline-none focus:ring-2 focus:ring-ring"
+        />
+      </div>
+    </label>
+  );
+}
+
 function TextField({
   label,
   value,
   onChange,
   placeholder,
   type = "text",
+  maxLength,
+  inputMode,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   type?: InputHTMLAttributes<HTMLInputElement>["type"];
+  maxLength?: number;
+  inputMode?: InputHTMLAttributes<HTMLInputElement>["inputMode"];
 }) {
   return (
     <label className="block min-w-0 text-sm">
@@ -737,6 +833,8 @@ function TextField({
         type={type}
         value={value}
         placeholder={placeholder}
+        maxLength={maxLength}
+        inputMode={inputMode}
         onChange={(event) => onChange(event.target.value)}
         className="mt-2 w-full rounded-lg border border-input bg-card px-3 py-3 outline-none focus:ring-2 focus:ring-ring"
       />

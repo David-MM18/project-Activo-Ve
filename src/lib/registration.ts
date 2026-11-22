@@ -23,14 +23,37 @@ export const siteSchema = z.object({
   address: z.string().trim().min(1, "Indica la dirección de la ubicación."),
   point: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
 });
+/**
+ * Documentos y contacto con formato fijo. La interfaz (Access.tsx) ya impide escribir de
+ * más; estas reglas son la comprobación final antes de llamar a la base.
+ *  - RIF: letra J o G, 8 dígitos, guion y dígito verificador (J-12345678-9).
+ *  - Cédula: letra V o E y de 6 a 8 dígitos (V-12345678).
+ *  - Teléfono WhatsApp: +58 y 10 dígitos (+584120000000).
+ *  - Telegram: @usuario de 4 a 31 caracteres permitidos.
+ *  - Licencia: solo dígitos, de 6 a 10.
+ */
+export const RIF_REGEX = /^[JG]-\d{8}-\d$/;
+export const CEDULA_REGEX = /^[VE]-\d{6,8}$/;
+export const TELEFONO_REGEX = /^\+58\d{10}$/;
+export const TELEGRAM_REGEX = /^@[A-Za-z0-9_]{4,31}$/;
+export const LICENCIA_REGEX = /^\d{6,10}$/;
+
+const contactoSchema = z
+  .string()
+  .trim()
+  .refine(
+    (v) => TELEFONO_REGEX.test(v) || TELEGRAM_REGEX.test(v),
+    "Indica un WhatsApp +58 seguido de 10 dígitos o un usuario de Telegram (@usuario).",
+  );
+
 export const companySchema = z.object({
   name: z.string().trim().min(1, "Indica el nombre de la empresa."),
   rif: z
     .string()
     .trim()
-    .regex(/^[JG]-?\d{8}-?\d$/, "El RIF empieza con J- o G- (ejemplo J-12345678-9)."),
+    .regex(RIF_REGEX, "El RIF tiene la forma J-12345678-9 (J o G, 8 dígitos, guion, 1 dígito)."),
   email: z.string().email("Revisa el correo."),
-  contact: z.string().trim().min(1, "Indica tu contacto."),
+  contact: contactoSchema,
   sites: z.array(siteSchema).min(1, "Agrega al menos una ubicación."),
 });
 export const driverSchema = z.object({
@@ -38,10 +61,10 @@ export const driverSchema = z.object({
   cedula: z
     .string()
     .trim()
-    .regex(/^[VE]-?\d{6,9}$/, "La cédula empieza con V- o E- (ejemplo V-12345678)."),
+    .regex(CEDULA_REGEX, "La cédula tiene la forma V-12345678 (V o E, de 6 a 8 dígitos)."),
   email: z.string().email("Revisa el correo."),
-  contact: z.string().trim().min(1, "Indica tu contacto."),
-  license: z.string().trim().min(1, "Indica tu licencia."),
+  contact: contactoSchema,
+  license: z.string().trim().regex(LICENCIA_REGEX, "La licencia tiene de 6 a 10 números."),
   vehicle: z.string().trim().min(1, "Indica el vehículo."),
   plate: z.string().trim().min(1, "Indica la placa."),
   maxKg: z.coerce.number().positive("La carga máxima debe ser mayor que cero."),
