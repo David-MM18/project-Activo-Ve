@@ -184,9 +184,9 @@ export function Tracking({
                   <h4 className="font-semibold">Ruta del envío</h4>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {selected.flete_id
-                      ? `Transportista: ${fletes.find((flete) => flete.id === selected.flete_id)?.empresa_transporte ?? "asignado"} · ${fletes.find((flete) => flete.id === selected.flete_id)?.codigo_unidad ?? selected.flete_id.slice(0, 8)}`
-                      : "Sin transportista asignado"}
-                    {" · "}La posición del vehículo es una simulación, no GPS en vivo.
+                      ? `Empresa de transporte: ${fletes.find((flete) => flete.id === selected.flete_id)?.empresa_transporte ?? "asignada"}`
+                      : "Transporte por confirmar"}
+                    {" · "}Posición simulada del recorrido.
                   </p>
                 </div>
                 <ShipmentMap

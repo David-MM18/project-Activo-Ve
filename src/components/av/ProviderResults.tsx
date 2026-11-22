@@ -13,7 +13,7 @@ export interface QuoteRequestCreated {
   avisoEstado: string;
 }
 
-/** Proveedores recuperados del inventario y talleres reales de Supabase. */
+/** Proveedores encontrados según el problema, la distancia y el precio. */
 export function ProviderResults({
   providers,
   onRequest,
@@ -143,11 +143,16 @@ function ProviderCard({
 
       <p className="text-sm leading-relaxed text-muted-foreground">{provider.detail}</p>
       <div className="flex flex-wrap gap-2 text-xs">
-        {provider.availableQty != null && <InfoPill>Disponible: {provider.availableQty}</InfoPill>}
+        {provider.availableQty != null && (
+          <InfoPill>
+            Disponible: {provider.availableQty} {provider.unit ?? ""}
+          </InfoPill>
+        )}
+        {provider.category && <InfoPill>{provider.category}</InfoPill>}
+        {provider.distance && <InfoPill>A {provider.distance} de tu planta</InfoPill>}
         <InfoPill>
           {provider.kind === "express" ? provider.eta : `Fabricación: ${provider.eta}`}
         </InfoPill>
-        <InfoPill>Ruta se calcula al confirmar</InfoPill>
       </div>
 
       {request ? (
@@ -156,10 +161,7 @@ function ProviderCard({
             Solicitud {request.orderCode} enviada a {request.sellerName}.
           </p>
           <p className="text-xs text-muted-foreground">
-            El chat quedó guardado en la base y aparecerá en la bandeja del vendedor.
-            {request.avisoEstado === "pendiente_configuracion"
-              ? " El envío de correo/Telegram aún requiere configurar el canal del proveedor."
-              : " La notificación externa quedó en cola."}
+            La conversación quedó abierta y el proveedor la verá en su bandeja.
           </p>
           <ChatModal requestId={request.solicitudId} seller={request.sellerName} role="planta" />
         </div>

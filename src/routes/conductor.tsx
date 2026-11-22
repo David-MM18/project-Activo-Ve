@@ -1,84 +1,74 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Shell, PageTitle, Kpi, Card, Pills, Bar } from "@/components/av/ui";
-import { DriverMap } from "@/components/av/DriverMap";
+import { CheckCheck, LoaderCircle, MapPin, Truck } from "lucide-react";
+import { Card, Kpi, PageTitle, Pills, Shell } from "@/components/av/ui";
 import { LocationPicker } from "@/components/av/LocationPicker";
-import { cn } from "@/lib/utils";
+import { Tracking } from "@/components/av/Tracking";
 import { Button } from "@/components/ui/button";
-import { CheckCheck, ListOrdered, ArrowRight, Truck, LoaderCircle } from "lucide-react";
-import { formatMoney } from "@/lib/currency";
 import { Input } from "@/components/ui/input";
-import { availableLoad } from "@/lib/driver-load";
-import { DeliveryConfirmation } from "@/components/av/DeliveryConfirmation";
-import { useDeliverySession } from "@/components/av/DeliverySession";
 import {
   fetchEnvios,
   fetchFletes,
-  publicarFleteRetorno,
+  publicarRutaTransportista,
   type FleteRow,
   type ShipmentRow,
 } from "@/lib/api";
-import { Tracking } from "@/components/av/Tracking";
-import { fetchRoute, formatDistance, formatDuration } from "@/lib/routing";
+import { formatMoney } from "@/lib/currency";
+import {
+  fetchRoute,
+  formatDistance,
+  formatDuration,
+  reverseGeocode,
+  type LatLng,
+} from "@/lib/routing";
+import { cn } from "@/lib/utils";
+import { RequiereSesion } from "@/components/av/Sesion";
+import { useSesion } from "@/lib/sesion";
+
+/** El conductor recibe el 90 % de la tarifa publicada (comisión de la plataforma del 10 %). */
+const DRIVER_SHARE = 0.9;
+
+const tabs = ["Envíos asignados", "Publicar ruta", "Mis rutas publicadas"] as const;
+type Tab = (typeof tabs)[number];
+
+const vehicleTypes = ["Furgón", "Plataforma", "Camión NPR", "Camioneta", "Refrigerado"];
+
 
 export const Route = createFileRoute("/conductor")({
   head: () => ({
     meta: [
-      { title: "Conductor · activo-ve" },
+      { title: "Transportista · activo-ve" },
       {
         name: "description",
         content:
-          "Publica espacio libre y rutas de retorno en el corredor Puerto Cabello – Valencia – Caracas.",
+          "Publica tus rutas de retorno, define horario y tarifa, y gestiona los envíos asignados.",
       },
-      { property: "og:title", content: "Conductor · activo-ve" },
-      {
-        property: "og:description",
-        content:
-          "Publica espacio libre y rutas de retorno en el corredor Puerto Cabello – Valencia – Caracas.",
-      },
+      { property: "og:title", content: "Transportista · activo-ve" },
+      { property: "og:description", content: "Rutas de retorno y envíos asignados." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: Conductor,
 });
-const tabs = [
-  "Envíos asignados",
-  "Transportes disponibles",
-  "Publicar espacio libre",
-  "Seguimiento QR (demo)",
-] as const;
 
 function Conductor() {
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Envíos asignados");
-  const [maxKg, setMaxKg] = useState("");
-  const [loadedKg, setLoadedKg] = useState("");
-  const load =
-    maxKg.trim() && loadedKg.trim() ? availableLoad(Number(maxKg), Number(loadedKg)) : null;
-  const space = load?.percent ?? 0;
-  const [empresa, setEmpresa] = useState("");
-  const [codigoUnidad, setCodigoUnidad] = useState("");
-  const [tipoUnidad, setTipoUnidad] = useState("Furgón");
-  const [origenNombre, setOrigenNombre] = useState("");
-  const [destinoNombre, setDestinoNombre] = useState("");
-  const [origen, setOrigen] = useState<{ lat: number; lng: number } | null>(null);
-  const [destino, setDestino] = useState<{ lat: number; lng: number } | null>(null);
-  const [salida, setSalida] = useState(() => {
-    const date = new Date();
-    date.setHours(date.getHours() + 1, 0, 0, 0);
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  });
-  const [tarifaRegular, setTarifaRegular] = useState("");
-  const [tarifaBase, setTarifaBase] = useState("");
-  const [tarifaHora, setTarifaHora] = useState("");
-  const [routeQuote, setRouteQuote] = useState<{ idaKm: number; idaMin: number; retornoKm: number; retornoMin: number } | null>(null);
-  const [publishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState("");
-  const { journey } = useDeliverySession();
-  const [notice, setNotice] = useState("");
+  return (
+    <RequiereSesion rol="transportista" titulo="Panel de transportista">
+      <PanelConductor />
+    </RequiereSesion>
+  );
+}
+
+function PanelConductor() {
+  const { sesion } = useSesion();
+  const [tab, setTab] = useState<Tab>("Envíos asignados");
   const [fletes, setFletes] = useState<FleteRow[]>([]);
   const [shipments, setShipments] = useState<ShipmentRow[]>([]);
-  const [selectedFleteId, setSelectedFleteId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
   useEffect(() => {
     let cancelled = false;
     Promise.all([fetchFletes(true), fetchEnvios()])
@@ -86,455 +76,459 @@ function Conductor() {
         if (cancelled) return;
         setFletes(freightRows);
         setShipments(shipmentRows);
-        setSelectedFleteId((current) =>
-          freightRows.some((row) => row.id === current)
-            ? current
-            : (shipmentRows.find((row) => row.flete_id)?.flete_id ?? freightRows[0]?.id ?? ""),
-        );
       })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         if (!cancelled)
-          setNotice(
-            error instanceof Error ? error.message : "No se pudieron cargar los transportes.",
-          );
+          setError(cause instanceof Error ? cause.message : "No se pudo cargar la información.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, []);
-  const selectedFreight = fletes.find((freight) => freight.id === selectedFleteId);
-  const availableFreight = fletes.filter((freight) => freight.estado === "en_ruta");
-  const averageFreeSpace = availableFreight.length
-    ? Math.round(availableFreight.reduce((total, freight) => total + freight.espacio_disponible_pct, 0) / availableFreight.length)
-    : 0;
-  const estimatedReturnFare = routeQuote
-    ? Number(tarifaBase) + Number(tarifaHora) * ((routeQuote.idaMin + routeQuote.retornoMin) / 60)
-    : null;
-  const active = journey.active;
-  const nextOrigin = journey.queue.at(-1)?.to ?? active?.to;
 
-  async function publishRoute() {
-    setPublishError("");
-    setNotice("");
-    if (!empresa.trim() || !codigoUnidad.trim() || !tipoUnidad.trim()) {
-      setPublishError("Completa el transportista, el código de unidad y el tipo de vehículo.");
-      return;
-    }
-    if (!load || load.kg <= 0 || !origen || !destino) {
-      setPublishError("Revisa el peso disponible y marca origen y destino en los mapas.");
-      return;
-    }
-    if (Number(tarifaRegular) <= 0 || Number(tarifaBase) < 0 || Number(tarifaHora) <= 0) {
-      setPublishError("Indica una tarifa regular y una tarifa por hora mayores que cero; la base puede ser cero.");
-      return;
-    }
-    setPublishing(true);
-    try {
-      const [ida, retorno] = await Promise.all([
-        fetchRoute([origen, destino]),
-        fetchRoute([destino, origen]),
-      ]);
-      if (!ida || !retorno) throw new Error("No se pudo calcular la ruta. Revisa tu conexión e intenta otra vez.");
-      const idaHoras = Math.max(0.1, ida.durationMin / 60);
-      const retornoHoras = Math.max(0.1, retorno.durationMin / 60);
-      const fare = Number(tarifaBase) + Number(tarifaHora) * (idaHoras + retornoHoras);
-      setRouteQuote({
-        idaKm: ida.distanceKm,
-        idaMin: ida.durationMin,
-        retornoKm: retorno.distanceKm,
-        retornoMin: retorno.durationMin,
-      });
-      if (Number(tarifaRegular) < fare) {
-        throw new Error(`La tarifa regular debe ser igual o mayor que la tarifa de retorno estimada (${formatMoney(fare, "USD")}).`);
-      }
-      const created = await publicarFleteRetorno({
-        codigoUnidad: codigoUnidad.trim(),
-        transportista: empresa.trim(),
-        tipoUnidad: tipoUnidad.trim(),
-        origenNombre: origenNombre.trim() || "Origen seleccionado en mapa",
-        destinoNombre: destinoNombre.trim() || "Destino seleccionado en mapa",
-        origenLatitud: origen.lat,
-        origenLongitud: origen.lng,
-        destinoLatitud: destino.lat,
-        destinoLongitud: destino.lng,
-        salidaEstimada: new Date(salida).toISOString(),
-        cargaMaximaKg: Number(maxKg),
-        cargaActualKg: Number(loadedKg),
-        cargaDisponibleKg: load.kg,
-        tarifaRegularUsd: Number(tarifaRegular),
-        tarifaRetornoUsd: fare,
-        tarifaBaseUsd: Number(tarifaBase),
-        tarifaHoraUsd: Number(tarifaHora),
-        etaIdaHoras: idaHoras,
-        etaRetornoHoras: retornoHoras,
-      });
-      setFletes((current) => [created, ...current]);
-      setSelectedFleteId(created.id);
-      setNotice(`${created.codigo_unidad} quedó publicado en Supabase como ruta disponible.`);
-    } catch (cause) {
-      setPublishError(cause instanceof Error ? cause.message : "No se pudo publicar el transporte.");
-    } finally {
-      setPublishing(false);
-    }
-  }
+  const available = fletes.filter((flete) => flete.estado === "en_ruta");
+  const activeShipments = shipments.filter((shipment) => shipment.estado === "en_camino");
+  const firstAssigned = fletes.find((flete) => flete.estado === "reservado");
+  const netPerHour = firstAssigned ? firstAssigned.tarifa_hora_usd * DRIVER_SHARE : null;
 
   return (
     <Shell>
-      <PageTitle kicker="Carlos Mendoza · Camión 350 · Placa A12BC3D" title="Panel del conductor" />
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
+      <PageTitle kicker="Transporte del corredor" title="Panel del transportista" />
+
+      <div className="mb-7 grid gap-4 md:grid-cols-3">
         <Kpi
-          label="Unidades disponibles"
-          value={String(availableFreight.length)}
-          hint="Espacio de retorno registrado en Supabase"
-          bar={fletes.length ? 65 : 0}
+          label="Rutas publicadas"
+          value={loading ? "…" : String(fletes.length)}
+          hint="Visibles para las plantas"
+          bar={fletes.length ? 60 : 0}
         />
         <Kpi
-          label="Envíos relacionados"
-          value={String(shipments.length)}
-          hint="Planta, proveedor y transporte"
-          bar={shipments.length ? 65 : 0}
+          label="Envíos en camino"
+          value={loading ? "…" : String(activeShipments.length)}
+          hint="Asignados a tus rutas"
+          bar={activeShipments.length ? 55 : 0}
           tone="mint"
         />
         <Kpi
-          label="Espacio libre promedio"
-          value={`${averageFreeSpace}%`}
-          hint="Unidades disponibles en Supabase"
-          bar={averageFreeSpace}
+          label="Tarifa neta por hora"
+          value={netPerHour != null ? formatMoney(netPerHour, "USD") : "—"}
+          hint="Después de la comisión del 10 %"
+          bar={netPerHour ? 70 : 0}
           tone="amber"
         />
       </div>
+
       <Pills options={tabs} value={tab} onChange={setTab} />
-      {notice && <p role="status" className="mb-4 text-sm text-mint">{notice}</p>}
-      {tab === "Seguimiento QR (demo)" && (
-        <>
-          <div className="mb-5 flex flex-wrap items-center gap-3 text-sm">
-            <span className="flex items-center gap-2 text-primary"><Truck className="h-4 w-4" />{active ? `En curso: ${active.id}` : "Sin ruta activa"}</span>
-            <span className="flex items-center gap-2 text-muted-foreground"><ListOrdered className="h-4 w-4" />En cola: {journey.queue.length}</span>
-            {nextOrigin && <span className="text-muted-foreground">Próxima recogida: {nextOrigin}</span>}
-          </div>
-          {journey.queue.length > 0 && (
-        <section className="mb-6 border-y border-border py-4" aria-label="Rutas en cola">
-          <h2 className="mb-3 font-semibold">Rutas en cola</h2>
-          <ol className="space-y-3">
-            {journey.queue.map((route, index) => (
-              <li
-                key={route.id}
-                className="flex flex-wrap items-center justify-between gap-2 text-sm"
-              >
-                <span>
-                  {index + 1}. {route.id} · {route.from} → {route.to}
-                </span>
-                <span className="text-muted-foreground">
-                  Espera la entrega de {index === 0 ? active?.id : journey.queue[index - 1]?.id}
-                </span>
-                <div>
-                  <DeliveryConfirmation route={route} role="conductor" canComplete={false} />
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
-          )}
-        </>
+
+      {notice && (
+        <p role="status" className="mb-5 text-sm text-mint">
+          {notice}
+        </p>
       )}
-      {tab === "Seguimiento QR (demo)" &&
-        (active ? (
-          <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-            <div className="min-w-0">
-              <p className="mb-3 text-sm text-muted-foreground">
-                Corredor Puerto Cabello – Valencia – Caracas · ARC
-              </p>
-              <DriverMap routeId={active.id} from={active.from} to={active.to} />
-            </div>
-            <Card className="space-y-3">
-              <p className="text-xs text-muted-foreground">
-                {active.id}
-                {active.id === "R-118" ? " · OC-2041" : " · Entrega de ejemplo"}
-              </p>
-              <p className="font-display text-xl font-bold">
-                {active.id === "R-118"
-                  ? "Acero 4140 → Tornería H. Pérez"
-                  : `${active.from} → ${active.to}`}
-              </p>
-              {(active.id === "R-118"
-                ? [
-                    ["Recogido en Caracas", true],
-                    ["Peaje Tazón", true],
-                    ["La Victoria", false],
-                    ["Entrega en San Diego", false],
-                  ]
-                : [
-                    [`Recogida en ${active.from}`, false],
-                    [`Entrega en ${active.to}`, false],
-                  ]
-              ).map(([l, d]) => (
-                <div key={l as string} className="flex items-center gap-3 text-sm">
-                  <span className={cn("h-3 w-3 rounded-full", d ? "bg-primary" : "bg-muted")} />
-                  {l}
-                </div>
-              ))}
-              <DeliveryConfirmation route={active} role="conductor" canComplete />
-              <p className="text-xs text-muted-foreground">
-                Pendiente de confirmación del comprador por QR.
-              </p>
-            </Card>
-          </div>
-        ) : (
-          <section className="py-10 text-center">
-            <CheckCheck className="mx-auto mb-3 h-8 w-8 text-mint" />
-            <h2 className="font-display text-xl font-bold">Entregas finalizadas</h2>
-            <Button
-              variant="outline"
-              className="mt-4"
-              onClick={() => setTab("Transportes disponibles")}
-            >
-              <ArrowRight />
-              Ver unidades
-            </Button>
-          </section>
-        ))}
+      {error && (
+        <Card className="mb-5 border-amber/30">
+          <p role="alert" className="text-sm text-amber">
+            {error}
+          </p>
+        </Card>
+      )}
+
       {tab === "Envíos asignados" && (
-        <section className="space-y-4">
-          <div className="max-w-xl">
-            <label className="block text-sm font-medium">
-              Unidad de transporte
-              <select
-                value={selectedFleteId}
-                onChange={(event) => setSelectedFleteId(event.target.value)}
-                className="mt-2 w-full rounded-xl border border-input bg-card px-3 py-2.5"
-              >
-                {fletes.map((freight) => (
-                  <option key={freight.id} value={freight.id}>
-                    {freight.codigo_unidad} · {freight.empresa_transporte} · {freight.estado}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {selectedFreight && (
-            <Card>
-              <p className="font-display text-lg font-bold">
-                {selectedFreight.codigo_unidad} · {selectedFreight.empresa_transporte}
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {selectedFreight.ruta_corredor} · {selectedFreight.espacio_disponible_pct}% de
-                espacio
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Tarifa de retorno: {formatMoney(selectedFreight.tarifa_retorno_usd, "USD")}
-              </p>
-            </Card>
-          )}
-          {selectedFleteId ? (
-            <Tracking role="transportista" fleteId={selectedFleteId} />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              No hay transportes registrados en Supabase.
-            </p>
-          )}
-        </section>
+        <AssignedTab loading={loading} shipments={shipments} fletes={fletes} />
       )}
-      {tab === "Transportes disponibles" && (
-        <section className="space-y-4">
-          <div>
-            <h2 className="font-display text-xl font-bold">Unidades de transporte</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Unidades y espacio cargados en Supabase. Las asignaciones se crean al aceptar un
-              presupuesto.
-            </p>
-          </div>
-          {fletes.length === 0 ? (
-            <Card>
-              <p className="text-sm text-muted-foreground">No hay unidades registradas.</p>
-            </Card>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {fletes.map((flete) => (
-                <Card key={flete.id} className="space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <p className="text-xs text-muted-foreground">
-                        {flete.codigo_unidad} · {flete.tipo_unidad}
-                      </p>
-                      <h3 className="mt-1 font-display text-lg font-bold">
-                        {flete.empresa_transporte}
-                      </h3>
-                    </div>
-                    <span
-                      className={cn(
-                        "rounded-full px-3 py-1 text-xs font-semibold",
-                        flete.estado === "en_ruta"
-                          ? "bg-primary/15 text-primary"
-                          : flete.estado === "reservado"
-                            ? "bg-amber/15 text-amber"
-                            : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {flete.estado === "en_ruta"
-                        ? "Disponible"
-                        : flete.estado === "reservado"
-                          ? "Asignado"
-                          : "Completado"}
-                    </span>
-                  </div>
-                  <p className="text-sm text-muted-foreground">{flete.ruta_corredor}</p>
-                  <div className="space-y-2">
-                    <div className="flex justify-between text-xs">
-                      <span>Espacio libre</span>
-                      <span>{flete.espacio_disponible_pct}%</span>
-                    </div>
-                    <Bar value={flete.espacio_disponible_pct} tone="mint" />
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Tiempo estimado: {flete.eta_horas} h · Retorno: {flete.eta_retorno_horas} h
-                  </p>
-                  <p className="text-sm font-semibold">
-                    Tarifa retorno: {formatMoney(flete.tarifa_retorno_usd, "USD")}
-                  </p>
-                  {flete.estado === "reservado" && (
-                    <Button
-                      variant="outline"
-                      className="w-full"
-                      onClick={() => {
-                        setSelectedFleteId(flete.id);
-                        setTab("Envíos asignados");
-                      }}
-                    >
-                      Ver envío asignado
-                    </Button>
-                  )}
-                </Card>
-              ))}
-            </div>
-          )}
-        </section>
+      {tab === "Publicar ruta" && (
+        <PublishTab
+          perfilId={sesion?.perfilId ?? ""}
+          onPublished={(created) => {
+            setFletes((current) => [created, ...current]);
+            setNotice("Ruta publicada. Las plantas ya pueden verla al buscar transporte.");
+            setTab("Mis rutas publicadas");
+          }}
+        />
       )}
-      {tab === "Publicar espacio libre" && (
-        <div className="mx-auto max-w-5xl space-y-5">
-          <div>
-            <h2 className="font-display text-xl font-bold">Publicar ruta de retorno</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Elige origen y destino. Calcularemos el tiempo en ambos sentidos y guardaremos la unidad en Supabase.
-            </p>
-          </div>
-          <Card className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="Empresa transportista" value={empresa} onChange={setEmpresa} placeholder="Nombre de la empresa" />
-              <Field label="Código de unidad" value={codigoUnidad} onChange={setCodigoUnidad} placeholder="Ej. ARC-510" />
-              <Field label="Tipo de vehículo" value={tipoUnidad} onChange={setTipoUnidad} placeholder="Ej. Furgón 16 t" />
-              <Field label="Nombre del origen" value={origenNombre} onChange={setOrigenNombre} placeholder="Ciudad, zona o instalación" />
-              <Field label="Nombre del destino" value={destinoNombre} onChange={setDestinoNombre} placeholder="Ciudad, zona o instalación" />
-              <label className="block text-sm font-medium">
-                Salida estimada
-                <Input type="datetime-local" value={salida} onChange={(event) => setSalida(event.target.value)} className="mt-2" />
-              </label>
-            </div>
-
-            <div className="grid gap-5 lg:grid-cols-2">
-              <section className="space-y-2">
-                <h3 className="text-sm font-semibold">Ubicación de origen</h3>
-                <p className="text-xs text-muted-foreground">Toca el mapa o arrastra el marcador para ubicar la recogida.</p>
-                <LocationPicker point={origen} onChange={setOrigen} />
-              </section>
-              <section className="space-y-2">
-                <h3 className="text-sm font-semibold">Ubicación de destino</h3>
-                <p className="text-xs text-muted-foreground">Selecciona el punto de entrega real de esta ruta.</p>
-                <LocationPicker point={destino} onChange={setDestino} />
-              </section>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm font-medium">
-                Carga máxima (kg)
-                <Input type="number" min="1" step="1" value={maxKg} onChange={(event) => setMaxKg(event.target.value)} className="mt-2" />
-              </label>
-              <label className="block text-sm font-medium">
-                Carga actual (kg)
-                <Input type="number" min="0" step="1" value={loadedKg} onChange={(event) => setLoadedKg(event.target.value)} className="mt-2" />
-              </label>
-            </div>
-            {load ? (
-              <div aria-live="polite" className="rounded-2xl bg-muted p-4">
-                <div className="mb-2 flex flex-wrap justify-between gap-2 text-sm">
-                  <span>Espacio disponible por peso</span>
-                  <strong>{load.kg.toLocaleString("es-VE")} kg · {space.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%</strong>
-                </div>
-                <Bar value={space} tone="mint" />
-              </div>
-            ) : (
-              <p role="alert" className="text-sm text-amber">La carga actual no puede superar la capacidad máxima.</p>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              <label className="block text-sm font-medium">
-                Tarifa regular (USD)
-                <Input type="number" min="0.01" step="0.01" value={tarifaRegular} onChange={(event) => setTarifaRegular(event.target.value)} className="mt-2" />
-              </label>
-              <label className="block text-sm font-medium">
-                Tarifa base (USD)
-                <Input type="number" min="0" step="0.01" value={tarifaBase} onChange={(event) => setTarifaBase(event.target.value)} className="mt-2" />
-              </label>
-              <label className="block text-sm font-medium">
-                Tarifa por hora (USD)
-                <Input type="number" min="0" step="0.01" value={tarifaHora} onChange={(event) => setTarifaHora(event.target.value)} className="mt-2" />
-              </label>
-            </div>
-            <p className="text-xs text-muted-foreground">Tarifa de retorno = base + tarifa por hora × (tiempo de ida + tiempo de retorno).</p>
-            {routeQuote && (
-              <div className="grid gap-3 rounded-2xl border border-border p-4 sm:grid-cols-3">
-                <Metric label="Ruta de ida" value={`${formatDistance(routeQuote.idaKm)} · ${formatDuration(routeQuote.idaMin)}`} />
-                <Metric label="Ruta de retorno" value={`${formatDistance(routeQuote.retornoKm)} · ${formatDuration(routeQuote.retornoMin)}`} />
-                <Metric label="Tarifa de retorno calculada" value={formatMoney(estimatedReturnFare ?? 0, "USD")} />
-              </div>
-            )}
-            {publishError && <p role="alert" className="rounded-xl bg-amber/10 p-3 text-sm text-amber">{publishError}</p>}
-            <Button className="w-full rounded-full sm:w-auto" disabled={publishing} onClick={() => void publishRoute()}>
-              {publishing ? <LoaderCircle className="av-spin" /> : <Truck />}
-              {publishing ? "Calculando y guardando…" : "Publicar disponibilidad en Supabase"}
-            </Button>
-          </Card>
-        </div>
-      )}
-      {journey.proofs.length > 0 && (
-        <section className="mt-6 border-t border-border pt-4">
-          <h2 className="mb-3 font-semibold">Entregas confirmadas · Beta</h2>
-          {journey.proofs.map((proof) => (
-            <div key={proof.routeId} className="mb-3 text-sm">
-              <p>
-                {proof.routeId} · Recibida por {proof.receiver}
-              </p>
-              <p className="break-all text-muted-foreground">
-                {proof.evidenceName} · QR leído · Firma simulada
-              </p>
-            </div>
-          ))}
-        </section>
+      {tab === "Mis rutas publicadas" && (
+        <PublishedTab loading={loading} fletes={fletes} available={available.length} />
       )}
     </Shell>
   );
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
+function AssignedTab({
+  loading,
+  shipments,
+  fletes,
 }: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
+  loading: boolean;
+  shipments: ShipmentRow[];
+  fletes: FleteRow[];
 }) {
-  return (
-    <label className="block text-sm font-medium">
-      {label}
-      <Input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        className="mt-2"
+  if (loading) return <LoadingCard />;
+  if (shipments.length === 0) {
+    return (
+      <EmptyCard
+        title="Aún no tienes envíos asignados"
+        detail="Cuando una planta acepte el presupuesto y elija tu ruta, el envío aparecerá aquí con el mapa de recorrido."
       />
-    </label>
+    );
+  }
+  const current = shipments[0];
+  const flete = fletes.find((item) => item.id === current?.flete_id);
+  const hourly = flete ? flete.tarifa_hora_usd * DRIVER_SHARE : null;
+  const tripEstimate =
+    flete != null
+      ? (flete.tarifa_base_usd +
+          flete.tarifa_hora_usd * (flete.eta_horas + flete.eta_retorno_horas)) *
+        DRIVER_SHARE
+      : null;
+
+  return (
+    <div className="space-y-6">
+      {flete && hourly != null && tripEstimate != null && (
+        <Card>
+          <p className="text-sm font-semibold text-primary">Tu ganancia en este viaje</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <Metric label="Tarifa por hora" value={formatMoney(hourly, "USD")} />
+            <Metric label="Ganancia estimada del viaje" value={formatMoney(tripEstimate, "USD")} />
+            <Metric
+              label="Tiempo estimado"
+              value={formatDuration((flete.eta_horas + flete.eta_retorno_horas) * 60)}
+            />
+          </div>
+          <p className="mt-4 text-xs text-muted-foreground">
+            Recibes el 90 % de la tarifa publicada: la plataforma descuenta un 10 % de comisión.
+          </p>
+        </Card>
+      )}
+      <Tracking role="transportista" />
+    </div>
+  );
+}
+
+function PublishTab({
+  perfilId,
+  onPublished,
+}: {
+  perfilId: string;
+  onPublished: () => void;
+}) {
+  const [empresa, setEmpresa] = useState("");
+  const [tipo, setTipo] = useState(vehicleTypes[0]!);
+  const [salida, setSalida] = useState(() => {
+    const date = new Date();
+    date.setHours(date.getHours() + 2, 0, 0, 0);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  const [origen, setOrigen] = useState<LatLng | null>(null);
+  const [destino, setDestino] = useState<LatLng | null>(null);
+  const [origenDir, setOrigenDir] = useState("");
+  const [destinoDir, setDestinoDir] = useState("");
+  const [tarifaHora, setTarifaHora] = useState("");
+  const [quote, setQuote] = useState<{
+    idaKm: number;
+    idaMin: number;
+    retornoKm: number;
+    retornoMin: number;
+    tarifaHora: number;
+    tarifaRetorno: number;
+  } | null>(null);
+  const [busy, setBusy] = useState<"calc" | "publish" | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!origen) return;
+    let cancelled = false;
+    reverseGeocode(origen).then((text) => {
+      if (!cancelled) setOrigenDir(text ?? `${origen.lat.toFixed(5)}, ${origen.lng.toFixed(5)}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [origen?.lat, origen?.lng]);
+
+  useEffect(() => {
+    if (!destino) return;
+    let cancelled = false;
+    reverseGeocode(destino).then((text) => {
+      if (!cancelled) setDestinoDir(text ?? `${destino.lat.toFixed(5)}, ${destino.lng.toFixed(5)}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [destino?.lat, destino?.lng]);
+
+
+  async function calculate() {
+    setError("");
+    setQuote(null);
+    if (!origen || !destino) return setError("Marca el origen y el destino en los mapas.");
+    if (Number(tarifaHora) <= 0) return setError("Indica una tarifa por hora mayor que cero.");
+    setBusy("calc");
+    try {
+      const [ida, retorno] = await Promise.all([
+        fetchRoute([origen, destino]),
+        fetchRoute([destino, origen]),
+      ]);
+      if (!ida || !retorno)
+        throw new Error("No se pudo calcular la ruta. Revisa tu conexión e intenta otra vez.");
+      const horas = (ida.durationMin + retorno.durationMin) / 60;
+      setQuote({
+        idaKm: ida.distanceKm,
+        idaMin: ida.durationMin,
+        retornoKm: retorno.distanceKm,
+        retornoMin: retorno.durationMin,
+        tarifaHora: Number(tarifaHora),
+        tarifaRetorno: Number(tarifaHora) * horas,
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo calcular la ruta.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function publish() {
+    setError("");
+    if (!empresa.trim()) return setError("Indica el nombre de tu empresa.");
+    if (!origen || !destino || !quote) return setError("Calcula la ruta antes de publicarla.");
+    if (!salida) return setError("Indica la hora en la que sales.");
+    setBusy("publish");
+    try {
+      await publicarRutaTransportista({
+        perfilId,
+        empresa,
+        tipoUnidad: tipo,
+        origenNombre: origenDir || `${origen.lat.toFixed(5)}, ${origen.lng.toFixed(5)}`,
+        destinoNombre: destinoDir || `${destino.lat.toFixed(5)}, ${destino.lng.toFixed(5)}`,
+        origen,
+        destino,
+        salida,
+        tarifaHoraUsd: quote.tarifaHora,
+        etaIdaHoras: quote.idaMin / 60,
+        etaRetornoHoras: quote.retornoMin / 60,
+      });
+      onPublished();
+      setEmpresa("");
+      setOrigen(null);
+      setDestino(null);
+      setQuote(null);
+      setTarifaHora("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No se pudo publicar la ruta.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div>
+        <h2 className="font-display text-2xl font-bold">Publica tu ruta de retorno</h2>
+        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+          Marca dónde sales y hacia dónde vas. La dirección se completa sola desde el mapa.
+        </p>
+      </div>
+
+      <Card className="space-y-6">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <label className="block text-sm font-medium">
+            Empresa transportista
+            <Input
+              value={empresa}
+              onChange={(e) => setEmpresa(e.target.value)}
+              placeholder="Nombre de tu empresa"
+              className="mt-2"
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            Tipo de transporte
+            <select
+              value={tipo}
+              onChange={(e) => setTipo(e.target.value)}
+              className="mt-2 w-full rounded-xl border border-input bg-background px-3 py-2.5 text-sm"
+            >
+              {vehicleTypes.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-sm font-medium">
+            Hora de salida disponible
+            <Input
+              type="datetime-local"
+              value={salida}
+              onChange={(e) => setSalida(e.target.value)}
+              className="mt-2"
+            />
+          </label>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="space-y-3">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <MapPin className="h-4 w-4 text-primary" />
+              Origen
+            </h3>
+            <LocationPicker point={origen} onChange={setOrigen} />
+            <p className="text-sm">{origenDir || "Toca el mapa para elegir el punto de salida."}</p>
+          </section>
+          <section className="space-y-3">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <MapPin className="h-4 w-4 text-mint" />
+              Destino
+            </h3>
+            <LocationPicker point={destino} onChange={setDestino} />
+            <p className="text-sm">
+              {destinoDir || "Toca el mapa para elegir el punto de llegada."}
+            </p>
+          </section>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block text-sm font-medium">
+            Tarifa por hora que cobras (USD)
+            <Input
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={tarifaHora}
+              onChange={(e) => setTarifaHora(e.target.value)}
+              className="mt-2"
+            />
+          </label>
+          <div className="rounded-2xl bg-muted p-4 text-sm">
+            <p className="font-semibold">Recibes el 90 % de tu tarifa</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              La plataforma descuenta un 10 % de comisión. Las plantas ven el precio final, no tus
+              datos.
+            </p>
+          </div>
+        </div>
+
+        {quote && (
+          <div className="grid gap-3 rounded-2xl border border-border p-4 sm:grid-cols-3">
+            <Metric
+              label="Ida"
+              value={`${formatDistance(quote.idaKm)} · ${formatDuration(quote.idaMin)}`}
+            />
+            <Metric
+              label="Retorno"
+              value={`${formatDistance(quote.retornoKm)} · ${formatDuration(quote.retornoMin)}`}
+            />
+            <Metric
+              label="Recibes por hora"
+              value={`${formatMoney(quote.tarifaHora * DRIVER_SHARE, "USD")} (10 % menos)`}
+            />
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="rounded-xl bg-amber/10 p-3 text-sm text-amber">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <Button
+            variant="outline"
+            className="rounded-full"
+            disabled={busy !== null}
+            onClick={() => void calculate()}
+          >
+            {busy === "calc" ? <LoaderCircle className="av-spin" /> : <Truck />}
+            Calcular ruta y tarifa
+          </Button>
+          <Button
+            className="rounded-full"
+            disabled={busy !== null || !quote}
+            onClick={() => void publish()}
+          >
+            {busy === "publish" ? <LoaderCircle className="av-spin" /> : <CheckCheck />}
+            Publicar ruta
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function PublishedTab({
+  loading,
+  fletes,
+  available,
+}: {
+  loading: boolean;
+  fletes: FleteRow[];
+  available: number;
+}) {
+  if (loading) return <LoadingCard />;
+  if (fletes.length === 0) {
+    return (
+      <EmptyCard
+        title="Todavía no publicas rutas"
+        detail="Publica tu horario y ruta de retorno para que las plantas te encuentren."
+      />
+    );
+  }
+  return (
+    <section className="space-y-4">
+      <p className="text-sm text-muted-foreground">{available} ruta(s) disponibles para asignar.</p>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {fletes.map((flete) => (
+          <Card key={flete.id} className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">{flete.tipo_unidad}</p>
+                <h3 className="mt-1 font-display text-lg font-bold">{flete.empresa_transporte}</h3>
+              </div>
+              <span
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-semibold",
+                  flete.estado === "en_ruta"
+                    ? "bg-primary/15 text-primary"
+                    : flete.estado === "reservado"
+                      ? "bg-amber/15 text-amber"
+                      : "bg-muted text-muted-foreground",
+                )}
+              >
+                {flete.estado === "en_ruta"
+                  ? "Disponible"
+                  : flete.estado === "reservado"
+                    ? "Asignada"
+                    : "Completada"}
+              </span>
+            </div>
+            <div className="rounded-xl bg-muted p-3 text-sm">
+              <p className="break-words">{flete.origen_nombre ?? flete.ruta_corredor}</p>
+              <p className="my-1 text-xs text-muted-foreground">hacia</p>
+              <p className="break-words">{flete.destino_nombre ?? ""}</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Metric
+                label="Hora de salida"
+                value={
+                  flete.salida_estimada
+                    ? new Date(flete.salida_estimada).toLocaleString("es-VE", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })
+                    : "Por confirmar"
+                }
+              />
+              <Metric
+                label="Recibes por hora"
+                value={formatMoney(flete.tarifa_hora_usd * DRIVER_SHARE, "USD")}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Tarifa neta después de la comisión del 10 %.
+            </p>
+          </Card>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -544,5 +538,24 @@ function Metric({ label, value }: { label: string; value: string }) {
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 break-words text-sm font-semibold">{value}</p>
     </div>
+  );
+}
+
+function LoadingCard() {
+  return (
+    <Card className="flex items-center gap-3 text-sm text-muted-foreground">
+      <LoaderCircle className="av-spin h-5 w-5 text-primary" />
+      Cargando información…
+    </Card>
+  );
+}
+
+function EmptyCard({ title, detail }: { title: string; detail: string }) {
+  return (
+    <Card className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+      <Truck className="h-8 w-8 text-muted-foreground" />
+      <h3 className="font-display text-lg font-bold">{title}</h3>
+      <p className="max-w-md text-sm text-muted-foreground">{detail}</p>
+    </Card>
   );
 }

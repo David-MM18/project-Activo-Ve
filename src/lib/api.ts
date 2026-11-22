@@ -4,7 +4,7 @@ import type { Provider } from "./data";
 export { isSupabaseConfigured } from "./supabase";
 
 // ---------------------------------------------------------------------------
-// Tipos mínimos del backend (supabase/functions/diagnostico-ia)
+// Tipos del backend de la plataforma
 // ---------------------------------------------------------------------------
 
 export interface TallerRow {
@@ -232,7 +232,7 @@ export interface DiagnosticoResultado {
 }
 
 // ---------------------------------------------------------------------------
-// Lectura de recursos desde Supabase (devuelve [] si no está configurado)
+// Lectura de datos de la plataforma (vacío si no hay conexión)
 // ---------------------------------------------------------------------------
 
 export async function fetchTalleres(): Promise<TallerRow[]> {
@@ -243,101 +243,6 @@ export async function fetchTalleres(): Promise<TallerRow[]> {
   return (data ?? []) as TallerRow[];
 }
 
-function normalizarBusqueda(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-}
-
-function puntosCoincidentes(query: string, text: string): number {
-  const queryTokens = normalizarBusqueda(query)
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 2);
-  const normalizedText = normalizarBusqueda(text);
-  return queryTokens.reduce((score, token) => score + (normalizedText.includes(token) ? 1 : 0), 0);
-}
-
-/** Proveedores reales del catálogo: stock del inventario + talleres de fabricación. */
-export async function buscarProveedores(descripcion: string): Promise<Provider[]> {
-  const sb = getSupabase();
-  if (!sb) return [];
-  const [inventoryResult, workshopsResult] = await Promise.all([
-    sb
-      .from("inventario_talleres")
-      .select("id,taller_id,producto,descripcion,cantidad,unidad,precio_usd,disponible")
-      .eq("disponible", true)
-      .gt("cantidad", 0),
-    sb
-      .from("talleres")
-      .select(
-        "id,nombre,zona_industrial,procesos,materiales_maneja,tiempo_fabricacion_hrs,tarifa_estimada_usd,disponible,latitud,longitud,correo_contacto,telegram_chat_id",
-      )
-      .eq("disponible", true),
-  ]);
-  if (inventoryResult.error)
-    throw new Error(`inventario_talleres: ${inventoryResult.error.message}`);
-  if (workshopsResult.error) throw new Error(`talleres: ${workshopsResult.error.message}`);
-
-  const inventory = (inventoryResult.data ?? []) as InventarioTallerRow[];
-  const workshops = (workshopsResult.data ?? []) as TallerRow[];
-  const workshopById = new Map(workshops.map((row) => [row.id, row]));
-  const query = descripcion.trim();
-
-  const stockProviders: Provider[] = [];
-  for (const item of inventory) {
-    const workshop = workshopById.get(item.taller_id);
-    if (!workshop || workshop.latitud == null || workshop.longitud == null) continue;
-    const text = `${item.producto} ${item.descripcion} ${workshop.procesos.join(" ")} ${workshop.materiales_maneja.join(" ")}`;
-    const relevance = puntosCoincidentes(query, text);
-    if (relevance > 0 || !query) {
-      stockProviders.push({
-        id: item.id,
-        tallerId: workshop.id,
-        inventarioId: item.id,
-        name: workshop.nombre,
-        zone: workshop.zona_industrial,
-        distance: "",
-        eta: "Disponible en inventario",
-        kind: "express" as const,
-        detail: `${item.producto} · ${item.cantidad} ${item.unidad} disponibles`,
-        priceUsd: item.precio_usd,
-        availableQty: item.cantidad,
-        lat: workshop.latitud,
-        lng: workshop.longitud,
-        relevance,
-      });
-    }
-  }
-  stockProviders.sort((a, b) => b.relevance - a.relevance || a.priceUsd - b.priceUsd);
-
-  const fabricationProviders: Provider[] = [];
-  for (const workshop of workshops) {
-    if (workshop.latitud == null || workshop.longitud == null) continue;
-    const text = `${workshop.nombre} ${workshop.zona_industrial} ${workshop.procesos.join(" ")} ${workshop.materiales_maneja.join(" ")}`;
-    const relevance = puntosCoincidentes(query, text);
-    if (relevance > 0 || !query) {
-      fabricationProviders.push({
-        id: `fabricacion-${workshop.id}`,
-        tallerId: workshop.id,
-        name: workshop.nombre,
-        zone: workshop.zona_industrial,
-        distance: "",
-        eta: `${workshop.tiempo_fabricacion_hrs} h`,
-        kind: "fabricacion" as const,
-        detail: `Procesos: ${workshop.procesos.join(", ")} · Materiales: ${workshop.materiales_maneja.join(", ")}`,
-        priceUsd: workshop.tarifa_estimada_usd,
-        lat: workshop.latitud,
-        lng: workshop.longitud,
-        relevance,
-      });
-    }
-  }
-  fabricationProviders.sort((a, b) => b.relevance - a.relevance || a.priceUsd - b.priceUsd);
-
-  return [...stockProviders, ...fabricationProviders];
-}
-
 export async function fetchFletes(includeReserved = false): Promise<FleteRow[]> {
   const sb = getSupabase();
   if (!sb) return [];
@@ -346,66 +251,6 @@ export async function fetchFletes(includeReserved = false): Promise<FleteRow[]> 
   const { data, error } = await query;
   if (error) throw new Error(`fletes_retorno: ${error.message}`);
   return (data ?? []) as FleteRow[];
-}
-
-export interface PublicarFleteInput {
-  codigoUnidad: string;
-  transportista: string;
-  tipoUnidad: string;
-  origenNombre: string;
-  destinoNombre: string;
-  origenLatitud: number;
-  origenLongitud: number;
-  destinoLatitud: number;
-  destinoLongitud: number;
-  salidaEstimada: string;
-  cargaMaximaKg: number;
-  cargaActualKg: number;
-  cargaDisponibleKg: number;
-  tarifaRegularUsd: number;
-  tarifaRetornoUsd: number;
-  tarifaBaseUsd: number;
-  tarifaHoraUsd: number;
-  etaIdaHoras: number;
-  etaRetornoHoras: number;
-}
-
-export async function publicarFleteRetorno(input: PublicarFleteInput): Promise<FleteRow> {
-  const sb = getSupabase();
-  if (!sb) throw new Error("Conecta Supabase antes de publicar una ruta.");
-  const percentage = Math.max(1, Math.min(100, Math.round(
-    (input.cargaDisponibleKg / input.cargaMaximaKg) * 100,
-  )));
-  const { data, error } = await sb
-    .from("fletes_retorno")
-    .insert({
-      codigo_unidad: input.codigoUnidad.trim(),
-      empresa_transporte: input.transportista.trim(),
-      tipo_unidad: input.tipoUnidad.trim(),
-      ruta_corredor: `${input.origenNombre.trim()} -> ${input.destinoNombre.trim()}`,
-      espacio_disponible_pct: percentage,
-      tarifa_regular_usd: input.tarifaRegularUsd,
-      tarifa_retorno_usd: input.tarifaRetornoUsd,
-      tarifa_base_usd: input.tarifaBaseUsd,
-      tarifa_hora_usd: input.tarifaHoraUsd,
-      eta_horas: input.etaIdaHoras,
-      eta_retorno_horas: input.etaRetornoHoras,
-      estado: "en_ruta",
-      salida_estimada: input.salidaEstimada,
-      origen_nombre: input.origenNombre.trim(),
-      destino_nombre: input.destinoNombre.trim(),
-      origen_latitud: input.origenLatitud,
-      origen_longitud: input.origenLongitud,
-      destino_latitud: input.destinoLatitud,
-      destino_longitud: input.destinoLongitud,
-      carga_maxima_kg: input.cargaMaximaKg,
-      carga_actual_kg: input.cargaActualKg,
-      carga_disponible_kg: input.cargaDisponibleKg,
-    })
-    .select("*")
-    .single();
-  if (error) throw new Error(`No se pudo publicar el transporte: ${error.message}`);
-  return data as FleteRow;
 }
 
 export async function fetchOrdenes(): Promise<OrdenRow[]> {
@@ -432,13 +277,250 @@ export async function fetchOrdenesOperativas(): Promise<OrdenOperativa[]> {
   return (data ?? []) as OrdenOperativa[];
 }
 
-export async function fetchPlantaDemo(): Promise<PlantaRow | null> {
+/**
+ * Publica una ruta de retorno. El servidor toma la capacidad del vehículo del
+ * perfil del transportista; la pantalla nunca envía peso ni datos personales.
+ */
+export interface PublicarRutaInput {
+  perfilId: string;
+  empresa: string;
+  tipoUnidad: string;
+  origenNombre: string;
+  destinoNombre: string;
+  origen: { lat: number; lng: number };
+  destino: { lat: number; lng: number };
+  salida: string;
+  tarifaHoraUsd: number;
+  etaIdaHoras: number;
+  etaRetornoHoras: number;
+}
+
+export async function publicarRutaTransportista(input: PublicarRutaInput): Promise<{ flete_id: string }> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma para publicar la ruta.");
+  const { data, error } = await sb.rpc("publicar_ruta_transportista", {
+    p_perfil_id: input.perfilId,
+    p_empresa: input.empresa.trim(),
+    p_tipo_unidad: input.tipoUnidad,
+    p_origen_nombre: input.origenNombre.trim(),
+    p_destino_nombre: input.destinoNombre.trim(),
+    p_origen_lat: input.origen.lat,
+    p_origen_lng: input.origen.lng,
+    p_destino_lat: input.destino.lat,
+    p_destino_lng: input.destino.lng,
+    p_salida: new Date(input.salida).toISOString(),
+    p_tarifa_hora_usd: input.tarifaHoraUsd,
+    p_eta_ida_horas: input.etaIdaHoras,
+    p_eta_retorno_horas: input.etaRetornoHoras,
+  });
+  if (error) throw new Error(error.message);
+  return data as { flete_id: string };
+}
+
+/** Ficha de taller de la cuenta iniciada (talleres.perfil_id). */
+export async function fetchTallerDeSesion(perfilId: string): Promise<TallerRow | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb.from("talleres").select("*").eq("perfil_id", perfilId).maybeSingle();
+  if (error) throw new Error(`talleres: ${error.message}`);
+  return (data as TallerRow | null) ?? null;
+}
+
+/** Parámetros de cobro (IVA, comisiones) editables en la tabla configuracion_plataforma. */
+export async function fetchConfiguracionCobros(): Promise<Record<string, number>> {
+  const sb = getSupabase();
+  if (!sb) return {};
+  const { data, error } = await sb.from("configuracion_plataforma").select("clave,valor");
+  if (error) throw new Error(`configuracion_plataforma: ${error.message}`);
+  return Object.fromEntries(
+    ((data ?? []) as { clave: string; valor: number | string }[]).map((row) => [row.clave, Number(row.valor)]),
+  );
+}
+
+export interface CobroRow {
+  id: string;
+  envio_id: string;
+  solicitud_id: string | null;
+  subtotal_usd: number;
+  iva_pct: number;
+  iva_usd: number;
+  total_pagar_usd: number;
+  comision_proveedor_usd: number;
+  neto_proveedor_usd: number;
+  neto_transportista_usd: number;
+  estado: "pendiente" | "pagado";
+}
+
+export async function fetchCobros(): Promise<CobroRow[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb.from("cobros").select("*").order("created_at", { ascending: false }).limit(100);
+  if (error) throw new Error(`cobros: ${error.message}`);
+  return (data ?? []) as CobroRow[];
+}
+
+export async function pagarCobro(cobroId: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { error } = await sb.rpc("pagar_cobro", { p_cobro_id: cobroId });
+  if (error) throw new Error(error.message);
+}
+
+export interface BusquedaProveedor {
+  tipo: "stock" | "fabricacion";
+  taller_id: string;
+  inventario_id: string | null;
+  nombre: string;
+  zona: string;
+  producto: string | null;
+  descripcion: string | null;
+  categoria: string | null;
+  cantidad: number | null;
+  unidad: string | null;
+  precio_usd: number;
+  tiempo_hrs: number | null;
+  distancia_km: number | null;
+  coincidencias: number;
+  relevancia: number;
+}
+
+export interface ResultadoBusqueda {
+  origen: "gemini" | "reglas";
+  criterios: {
+    palabras_clave: string[];
+    tipo: "stock" | "fabricacion" | "ambos";
+    precio_maximo_usd: number | null;
+    distancia_maxima_km: number | null;
+    orden: "relevancia" | "precio" | "cercania";
+  };
+  proveedores: Provider[];
+  mejor: { indice: number; razon: string } | null;
+}
+
+/**
+ * Busca proveedores. La IA propone los criterios y la base los aplica con
+ * relevancia, distancia y precio (función buscar-proveedores).
+ */
+export async function buscarProveedoresIA(
+  consulta: string,
+  planta: { latitud: number; longitud: number },
+): Promise<ResultadoBusqueda> {
+  const url = functionUrl("buscar-proveedores");
+  const key = anonKey();
+  if (!url || !key) throw new Error("Falta la configuración de conexión con la plataforma.");
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      consulta,
+      planta_latitud: planta.latitud,
+      planta_longitud: planta.longitud,
+    }),
+  });
+  const data = (await res.json()) as {
+    ok: boolean;
+    message?: string;
+    origen?: "gemini" | "reglas";
+    criterios?: ResultadoBusqueda["criterios"];
+    resultados?: BusquedaProveedor[];
+    mejor?: { indice: number; razon: string } | null;
+  };
+  if (!res.ok || !data.ok) throw new Error(data.message ?? "No se pudo realizar la búsqueda.");
+  const rows = data.resultados ?? [];
+  const proveedores: Provider[] = rows.map((row) => {
+    const isStock = row.tipo === "stock";
+    return {
+      id: isStock ? `stock-${row.inventario_id}` : `fabricacion-${row.taller_id}`,
+      tallerId: row.taller_id,
+      inventarioId: row.inventario_id ?? undefined,
+      name: row.nombre,
+      zone: row.zona,
+      distance: row.distancia_km != null ? `${row.distancia_km} km` : "",
+      eta: isStock ? "Disponible en inventario" : `${row.tiempo_hrs ?? "—"} h`,
+      kind: isStock ? "express" : "fabricacion",
+      detail: isStock
+        ? `${row.producto ?? "Producto"}${row.descripcion ? ` · ${row.descripcion}` : ""}`
+        : `Procesos: ${row.categoria ?? "—"} · ${row.descripcion ?? ""}`,
+      priceUsd: Number(row.precio_usd),
+      availableQty: row.cantidad != null ? Number(row.cantidad) : undefined,
+      relevance: Number(row.relevancia),
+      matches: row.coincidencias,
+      unit: row.unidad ?? undefined,
+      category: row.categoria ?? undefined,
+    };
+  });
+  return {
+    origen: data.origen ?? "reglas",
+    criterios: data.criterios ?? {
+      palabras_clave: [],
+      tipo: "ambos",
+      precio_maximo_usd: null,
+      distancia_maxima_km: null,
+      orden: "relevancia",
+    },
+    proveedores,
+    mejor: data.mejor ?? null,
+  };
+}
+
+/** Cuenta nueva: la contraseña se cifra en la base; nunca se guarda en texto. */
+export interface RegistroInput {
+  rol: "comprador" | "vendedor" | "transportista";
+  nombre: string;
+  correo: string;
+  password: string;
+  documento: string;
+  telefono: string | null;
+  datos: Record<string, unknown>;
+  latitud: number | null;
+  longitud: number | null;
+  direccion: string;
+}
+
+export async function registrarCuenta(input: RegistroInput): Promise<{
+  perfil_id: string;
+  rol: RegistroInput["rol"];
+  nombre: string;
+}> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { data, error } = await sb.rpc("registrar_perfil", {
+    p_rol: input.rol,
+    p_nombre: input.nombre,
+    p_correo: input.correo,
+    p_password: input.password,
+    p_documento: input.documento,
+    p_telefono: input.telefono,
+    p_datos: input.datos,
+    p_latitud: input.latitud,
+    p_longitud: input.longitud,
+    p_direccion: input.direccion,
+  });
+  if (error) throw new Error(error.message);
+  return data as { perfil_id: string; rol: RegistroInput["rol"]; nombre: string };
+}
+
+export async function iniciarSesionCuenta(
+  correo: string,
+  password: string,
+): Promise<{ perfil_id: string; rol: RegistroInput["rol"]; nombre: string; correo: string }> {
+  const sb = getSupabase();
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
+  const { data, error } = await sb.rpc("iniciar_sesion", {
+    p_correo: correo,
+    p_password: password,
+  });
+  if (error) throw new Error(error.message);
+  return data as { perfil_id: string; rol: RegistroInput["rol"]; nombre: string; correo: string };
+}
+
+export async function fetchPlantaDeSesion(perfilId: string): Promise<PlantaRow | null> {
   const sb = getSupabase();
   if (!sb) return null;
   const { data, error } = await sb
     .from("plantas")
     .select("id,nombre,direccion,latitud,longitud,correo_contacto,telegram_chat_id")
-    .eq("rif", "J-00000000-1")
+    .eq("perfil_id", perfilId)
     .maybeSingle();
   if (error) throw new Error(`plantas: ${error.message}`);
   return (data as PlantaRow | null) ?? null;
@@ -504,7 +586,7 @@ export async function crearSolicitudPresupuesto(
   input: CrearSolicitudInput,
 ): Promise<CrearSolicitudResultado> {
   const sb = getSupabase();
-  if (!sb) throw new Error("Conecta Supabase para enviar una solicitud.");
+  if (!sb) throw new Error("No hay conexión con la plataforma para enviar la solicitud.");
   const { data, error } = await sb.rpc("crear_solicitud_presupuesto", {
     p_planta_id: input.plantaId,
     p_taller_id: input.tallerId,
@@ -563,7 +645,7 @@ export async function responderPresupuesto(
   nombreVendedor: string,
 ): Promise<void> {
   const sb = getSupabase();
-  if (!sb) throw new Error("Supabase no está conectado.");
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
   const { error } = await sb
     .from("solicitudes_cotizacion")
     .update({
@@ -584,7 +666,7 @@ export async function responderPresupuesto(
 
 export async function aceptarPresupuesto(solicitudId: string): Promise<void> {
   const sb = getSupabase();
-  if (!sb) throw new Error("Supabase no está conectado.");
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
   const { error } = await sb
     .from("solicitudes_cotizacion")
     .update({ estado: "aceptada", updated_at: new Date().toISOString() })
@@ -601,7 +683,7 @@ export async function aceptarPresupuestoYCrearEnvio(input: {
   duracionMinutos: number;
 }): Promise<{ envio_id: string; flete_codigo: string; estado_envio: string }> {
   const sb = getSupabase();
-  if (!sb) throw new Error("Supabase no está conectado.");
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
   const { data, error } = await sb.rpc("aceptar_presupuesto_y_crear_envio", {
     p_solicitud_id: input.solicitudId,
     p_flete_id: input.fleteId,
@@ -625,7 +707,7 @@ export async function crearEnvio(
   >,
 ): Promise<ShipmentRow> {
   const sb = getSupabase();
-  if (!sb) throw new Error("Supabase no está conectado.");
+  if (!sb) throw new Error("No hay conexión con la plataforma.");
   const { data, error } = await sb
     .from("envios")
     .insert({
@@ -668,9 +750,7 @@ export async function diagnoseCriticalOrder(
   const url = functionUrl("diagnostico-ia");
   const key = anonKey();
   if (!url || !key) {
-    throw new Error(
-      "Supabase no configurado. Define VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en .env",
-    );
+    throw new Error("Falta la configuración de conexión con la plataforma.");
   }
 
   const res = await fetch(url, {

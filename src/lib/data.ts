@@ -43,7 +43,7 @@ export type ProviderKind = "express" | "fabricacion";
 export interface Provider {
   id: string;
   tallerId: string;
-  inventarioId?: string;
+  inventarioId?: string | undefined;
   name: string;
   zone: string;
   distance: string;
@@ -51,8 +51,11 @@ export interface Provider {
   kind: ProviderKind;
   detail: string;
   priceUsd: number;
-  availableQty?: number;
-  lat: number;
-  lng: number;
+  availableQty?: number | undefined;
+  lat?: number | undefined;
+  lng?: number | undefined;
   relevance: number;
+  matches?: number | undefined;
+  unit?: string | undefined;
+  category?: string | undefined;
 }

@@ -37,7 +37,11 @@ export async function fetchRoute(points: LatLng[]): Promise<RouteResult | null> 
     const res = await fetch(url);
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      routes?: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[];
+      routes?: {
+        distance: number;
+        duration: number;
+        geometry: { coordinates: [number, number][] };
+      }[];
     };
     const route = data.routes?.[0];
     if (!route) return null;
@@ -59,4 +63,27 @@ export function formatDuration(min: number): string {
   const h = Math.floor(min / 60);
   const m = Math.round(min % 60);
   return h > 0 ? `${h} h ${m} min` : `${m} min`;
+}
+
+/**
+ * Dirección legible del punto tocado en el mapa (OpenStreetMap Nominatim, gratis).
+ * Devuelve `null` si el servicio no responde; la UI muestra la coordenada en ese caso.
+ */
+export async function reverseGeocode(point: LatLng): Promise<string | null> {
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=es&zoom=17&lat=${point.lat}&lon=${point.lng}`;
+  try {
+    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      display_name?: string;
+      address?: Record<string, string | undefined>;
+    };
+    const a = data.address ?? {};
+    const street = [a["road"], a["house_number"]].filter(Boolean).join(" ");
+    const place = a["suburb"] ?? a["neighbourhood"] ?? a["village"] ?? a["town"] ?? a["city"];
+    const parts = [street, place, a["state"]].filter(Boolean);
+    return parts.length ? parts.join(", ") : (data.display_name ?? null);
+  } catch {
+    return null;
+  }
 }

@@ -5,3 +5,7 @@ project_id = "sfxbyelzxuioadjfylvl"
 [functions.diagnostico-ia]
 # Hackathon: sin verificación JWT (equivale a `--no-verify-jwt`).
 verify_jwt = false
+
+# Búsqueda con criterios de la IA (Gemini propone filtros; la base los aplica).
+[functions.buscar-proveedores]
+verify_jwt = false

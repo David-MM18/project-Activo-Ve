@@ -11,23 +11,24 @@ import { Button } from "@/components/ui/button";
 import { useDeliverySession } from "@/components/av/DeliverySession";
 import {
   aceptarPresupuestoYCrearEnvio,
-  buscarProveedores,
+  buscarProveedoresIA,
   crearSolicitudPresupuesto,
-  diagnoseCriticalOrder,
   fetchFletes,
   fetchOrdenesOperativas,
-  fetchPlantaDemo,
+  fetchPlantaDeSesion,
   fetchSolicitudesCotizacion,
   isSupabaseConfigured,
-  type DiagnosticoResultado,
   type FleteRow,
   type OrdenOperativa,
   type PlantaRow,
+  type ResultadoBusqueda,
   type SolicitudCotizacion,
 } from "@/lib/api";
+import { RequiereSesion, UsuarioActual } from "@/components/av/Sesion";
+import { useSesion } from "@/lib/sesion";
 import type { Provider } from "@/lib/data";
 import { formatMoney } from "@/lib/currency";
-import { fetchRoute, formatDistance, formatDuration } from "@/lib/routing";
+import { fetchRoute, formatDistance, formatDuration, reverseGeocode } from "@/lib/routing";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/planta")({
@@ -55,7 +56,16 @@ const tabs = ["Órdenes", "Solicitudes", "Seguimiento", "Nueva solicitud"] as co
 type PlantTab = (typeof tabs)[number];
 
 function Planta() {
+  return (
+    <RequiereSesion rol="comprador" titulo="Panel de planta">
+      <PanelPlanta />
+    </RequiereSesion>
+  );
+}
+
+function PanelPlanta() {
   const { journey } = useDeliverySession();
+  const { sesion } = useSesion();
   const [tab, setTab] = useState<PlantTab>("Órdenes");
   const [orders, setOrders] = useState<OrdenOperativa[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,7 +79,9 @@ function Planta() {
     if (!isSupabaseConfigured) {
       setOrders([]);
       setLoading(false);
-      setLoadError("Conecta Supabase en .env para consultar las órdenes guardadas.");
+      setLoadError(
+        "No hay conexión con la plataforma. Revisa la configuración e intenta de nuevo.",
+      );
       return;
     }
     fetchOrdenesOperativas()
@@ -108,7 +120,7 @@ function Planta() {
         <Kpi
           label="Órdenes abiertas"
           value={loading ? "…" : String(openOrders)}
-          hint="Datos guardados en Supabase"
+          hint="Órdenes registradas en tu planta"
           bar={openOrders ? 65 : 0}
         />
         <Kpi
@@ -132,7 +144,10 @@ function Planta() {
       <Pills options={tabs} value={tab} onChange={setTab} />
 
       {tab === "Nueva solicitud" && (
-        <NuevaSolicitud onCreated={() => refreshOrders("Solicitudes")} />
+        <NuevaSolicitud
+          onCreated={() => refreshOrders("Solicitudes")}
+          perfilId={sesion?.perfilId ?? ""}
+        />
       )}
       {tab === "Órdenes" && (
         <section className="space-y-4">
@@ -188,7 +203,7 @@ function Planta() {
   );
 }
 
-function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
+function NuevaSolicitud({ onCreated, perfilId }: { onCreated: () => void; perfilId: string }) {
   const [plant, setPlant] = useState<PlantaRow | null>(null);
   const [description, setDescription] = useState("");
   const [urgency, setUrgency] = useState("express");
@@ -196,15 +211,25 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
   const [deadline, setDeadline] = useState("18");
   const [address, setAddress] = useState("");
   const [point, setPoint] = useState<{ lat: number; lng: number } | null>(null);
+  useEffect(() => {
+    if (!point) return;
+    let cancelled = false;
+    reverseGeocode(point).then((text) => {
+      if (!cancelled && text) setAddress(text);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [point?.lat, point?.lng]);
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [analysis, setAnalysis] = useState<DiagnosticoResultado | null>(null);
+  const [analysis, setAnalysis] = useState<ResultadoBusqueda | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    fetchPlantaDemo()
+    fetchPlantaDeSesion(perfilId)
       .then((row) => {
         if (cancelled || !row) return;
         setPlant(row);
@@ -220,7 +245,7 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [perfilId]);
 
   async function search() {
     if (!description.trim()) {
@@ -233,19 +258,14 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
     setAnalysis(null);
     setSearched(false);
     try {
-      const [result, found] = await Promise.all([
-        diagnoseCriticalOrder({
-          descripcion_falla: description.trim(),
-          planta_nombre: plant?.nombre ?? "Alimentos del Centro C.A.",
-          ubicacion_planta: address || plant?.direccion || "Valencia",
-          costo_parada_hora_usd: 1500,
-          horas_parada_evitadas: Number(deadline) || 48,
-          persistir: false,
-        }),
-        buscarProveedores(description),
-      ]);
+      const lat = point?.lat ?? plant?.latitud ?? null;
+      const lng = point?.lng ?? plant?.longitud ?? null;
+      if (lat == null || lng == null) {
+        throw new Error("Marca la ubicación de entrega en el mapa para calcular la cercanía.");
+      }
+      const result = await buscarProveedoresIA(description.trim(), { latitud: lat, longitud: lng });
       setAnalysis(result);
-      setProviders(found);
+      setProviders(result.proveedores);
       setSearched(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se pudo realizar la búsqueda.");
@@ -255,7 +275,7 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
   }
 
   async function requestQuote(provider: Provider): Promise<QuoteRequestCreated> {
-    if (!plant) throw new Error("La planta no está registrada en Supabase.");
+    if (!plant) throw new Error("No encontramos el perfil de la planta.");
     if (!point)
       throw new Error("Marca la ubicación de entrega en el mapa antes de enviar la solicitud.");
     const created = await crearSolicitudPresupuesto({
@@ -292,7 +312,7 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
         <h2 className="font-display text-2xl font-bold">Nueva solicitud de repuesto</h2>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
           Describe lo que necesitas. Revisaremos el inventario y la capacidad de fabricación
-          registrados en Supabase.
+          registrados en la plataforma.
         </p>
       </div>
 
@@ -407,24 +427,31 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
 
       {loading && <LoadingCard label="Analizando la solicitud y consultando proveedores…" />}
       {analysis && (
-        <Card className="border-primary/20">
+        <Card className="space-y-3 border-primary/20">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold">Análisis de la solicitud</p>
+            <p className="text-sm font-semibold">Qué se busca</p>
             <span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
-              {analysis.origen === "gemini" ? "Análisis Gemini" : "Coincidencia por datos técnicos"}
+              {analysis.origen === "gemini" ? "Análisis con IA" : "Búsqueda por palabras clave"}
             </span>
           </div>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            {analysis.recomendacion.diagnostico.resumen}
+          <p className="text-sm text-muted-foreground">
+            Tipo:{" "}
+            {analysis.criterios.tipo === "stock"
+              ? "en inventario"
+              : analysis.criterios.tipo === "fabricacion"
+                ? "fabricación"
+                : "inventario o fabricación"}
+            {analysis.criterios.palabras_clave.length > 0 &&
+              ` · Palabras clave: ${analysis.criterios.palabras_clave.join(", ")}`}
           </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Prioridad detectada:{" "}
-            {analysis.recomendacion.diagnostico.severidad === "critica"
-              ? "Crítica"
-              : analysis.recomendacion.diagnostico.severidad === "alta"
-                ? "Alta"
-                : "Normal"}
-          </p>
+          {analysis.mejor && analysis.proveedores[analysis.mejor.indice] && (
+            <div className="rounded-2xl bg-primary/10 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                Mejor opción: {analysis.proveedores[analysis.mejor.indice]?.name}
+              </p>
+              <p className="mt-1 text-sm">{analysis.mejor.razon}</p>
+            </div>
+          )}
         </Card>
       )}
 
@@ -433,7 +460,7 @@ function NuevaSolicitud({ onCreated }: { onCreated: () => void }) {
           <div>
             <h3 className="font-display text-xl font-bold">Proveedores disponibles</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              {providers.length} coincidencias encontradas en el inventario y talleres guardados.
+              {providers.length} proveedores ordenados por relevancia, cercanía y precio.
             </p>
           </div>
           <ProviderResults providers={providers} onRequest={requestQuote} />
@@ -590,10 +617,8 @@ function SolicitudesPlanta({ onShipmentCreated }: { onShipmentCreated: () => voi
       ]);
       if (!route)
         throw new Error("El servicio gratuito de rutas no respondió. Intenta nuevamente.");
-      const transport = fletes.find(
-        (item) => item.estado === "en_ruta" && item.espacio_disponible_pct > 0,
-      );
-      if (!transport) throw new Error("No hay transportistas con espacio disponible.");
+      const transport = elegirTransporte(fletes, originLat, originLng);
+      if (!transport) throw new Error("No hay rutas de transporte disponibles para este envío.");
       await aceptarPresupuestoYCrearEnvio({
         solicitudId: request.id,
         fleteId: transport.id,
@@ -703,6 +728,27 @@ function Relation({ title, value, detail }: { title: string; value: string; deta
       <p className="mt-1 break-words text-xs text-muted-foreground">{detail}</p>
     </Card>
   );
+}
+
+/** Cercanía al proveedor (50 %) y tarifa por hora más baja (50 %). Solo usa datos internos. */
+function elegirTransporte(fletes: FleteRow[], lat: number, lng: number): FleteRow | undefined {
+  const candidatos = fletes.filter((item) => item.estado === "en_ruta");
+  const puntaje = (item: FleteRow) => {
+    const distancia =
+      item.origen_latitud != null && item.origen_longitud != null
+        ? haversineKm(lat, lng, item.origen_latitud, item.origen_longitud)
+        : 500;
+    return distancia * 0.5 + item.tarifa_hora_usd * 0.5;
+  };
+  return [...candidatos].sort((a, b) => puntaje(a) - puntaje(b))[0];
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (value: number) => (value * Math.PI) / 180;
+  const a =
+    Math.sin(toRad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lng2 - lng1) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
 }
 
 function StatusBadge({ status }: { status: string }) {

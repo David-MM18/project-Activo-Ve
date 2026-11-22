@@ -48,7 +48,7 @@ function Vendedor() {
   useEffect(() => {
     let cancelled = false;
     if (!isSupabaseConfigured) {
-      setError("Conecta Supabase para cargar solicitudes e inventario reales.");
+      setError("No hay conexión con la plataforma para cargar solicitudes e inventario.");
       return;
     }
     fetchTalleres()
